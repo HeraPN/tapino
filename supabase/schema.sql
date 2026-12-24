@@ -57,14 +57,15 @@ create table if not exists public.categories (
   name text not null check (char_length(trim(name)) between 1 and 60),
   sort_order int not null default 0,
   created_at timestamptz not null default now(),
-  unique (cafe_id, name)
+  unique (cafe_id, name),
+  unique (id, cafe_id)
 );
 
 -- -------------------------------------------------------------- menu items
 create table if not exists public.menu_items (
   id uuid primary key default gen_random_uuid(),
   cafe_id uuid not null references public.cafes (id) on delete cascade,
-  category_id uuid references public.categories (id) on delete set null,
+  category_id uuid, -- composite FK below: category must belong to same cafe
   name text not null check (char_length(trim(name)) between 1 and 80),
   description text not null default '' check (char_length(description) <= 300),
   price bigint not null check (price > 0 and price <= 100000000),
@@ -81,7 +82,27 @@ create table if not exists public.menu_items (
   icon text not null default 'plate' check (icon in ('cup','tea','glass','plate','burger','cake')),
   sort_order int not null default 0,
   created_at timestamptz not null default now(),
-  updated_at timestamptz not null default now()
+  updated_at timestamptz not null default now(),
+  -- An item can only sit in a category of its OWN cafe.
+  foreign key (category_id, cafe_id)
+    references public.categories (id, cafe_id) on delete set null (category_id)
+);
+
+-- ------------------------------------------------------------------ addons
+-- Addons belong to a cafe and optionally to one of its categories
+-- (category_id null = offered with every item of the cafe).
+create table if not exists public.addons (
+  id uuid primary key default gen_random_uuid(),
+  cafe_id uuid not null references public.cafes (id) on delete cascade,
+  category_id uuid,
+  name text not null check (char_length(trim(name)) between 1 and 80),
+  price bigint not null default 0 check (price >= 0 and price <= 100000000),
+  is_available boolean not null default true,
+  sort_order int not null default 0,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  foreign key (category_id, cafe_id)
+    references public.categories (id, cafe_id) on delete set null (category_id)
 );
 
 -- ----------------------------------------------------------- table requests
@@ -100,6 +121,24 @@ create index if not exists cafes_owner_idx on public.cafes (owner_id);
 create index if not exists categories_cafe_idx on public.categories (cafe_id, sort_order);
 create index if not exists menu_items_cafe_idx on public.menu_items (cafe_id, sort_order);
 create index if not exists table_requests_cafe_idx on public.table_requests (cafe_id, created_at desc);
+create index if not exists table_requests_rate_idx on public.table_requests (cafe_id, table_number, created_at desc);
+create index if not exists addons_cafe_idx on public.addons (cafe_id, sort_order);
+
+-- Migration for databases created by an older schema.sql: add the composite
+-- (category_id, cafe_id) foreign key if it is not there yet.
+do $$
+begin
+  if not exists (
+    select 1 from pg_constraint
+    where conname = 'menu_items_category_cafe_fk'
+      and conrelid = 'public.menu_items'::regclass
+  ) then
+    alter table public.menu_items
+      add constraint menu_items_category_cafe_fk
+      foreign key (category_id, cafe_id)
+      references public.categories (id, cafe_id) on delete set null (category_id);
+  end if;
+end $$;
 
 -- ------------------------------------------------------------- updated_at
 create or replace function public.tapino_touch_updated_at()
@@ -122,6 +161,10 @@ create trigger cafes_touch before update on public.cafes
 
 drop trigger if exists menu_items_touch on public.menu_items;
 create trigger menu_items_touch before update on public.menu_items
+  for each row execute function public.tapino_touch_updated_at();
+
+drop trigger if exists addons_touch on public.addons;
+create trigger addons_touch before update on public.addons
   for each row execute function public.tapino_touch_updated_at();
 
 -- ------------------------------------------- auto-create profile on signup
@@ -179,6 +222,7 @@ alter table public.cafes enable row level security;
 alter table public.categories enable row level security;
 alter table public.menu_items enable row level security;
 alter table public.table_requests enable row level security;
+alter table public.addons enable row level security;
 
 -- ---------------------------------------------------------------- profiles
 drop policy if exists "profiles: read own" on public.profiles;
@@ -264,6 +308,29 @@ drop policy if exists "menu_items: owner delete" on public.menu_items;
 create policy "menu_items: owner delete" on public.menu_items
   for delete to authenticated using (public.tapino_owns_cafe(cafe_id));
 
+-- ------------------------------------------------------------------ addons
+drop policy if exists "addons: public read published cafe" on public.addons;
+create policy "addons: public read published cafe" on public.addons
+  for select to anon using (public.tapino_cafe_is_published(cafe_id) and is_available = true);
+
+drop policy if exists "addons: owner read" on public.addons;
+create policy "addons: owner read" on public.addons
+  for select to authenticated using (public.tapino_owns_cafe(cafe_id));
+
+drop policy if exists "addons: owner insert" on public.addons;
+create policy "addons: owner insert" on public.addons
+  for insert to authenticated with check (public.tapino_owns_cafe(cafe_id));
+
+drop policy if exists "addons: owner update" on public.addons;
+create policy "addons: owner update" on public.addons
+  for update to authenticated
+  using (public.tapino_owns_cafe(cafe_id))
+  with check (public.tapino_owns_cafe(cafe_id));
+
+drop policy if exists "addons: owner delete" on public.addons;
+create policy "addons: owner delete" on public.addons
+  for delete to authenticated using (public.tapino_owns_cafe(cafe_id));
+
 -- ----------------------------------------------------------- table requests
 -- Customers (anon) may only create a request for a published cafe.
 -- There is intentionally NO anon select/update/delete policy.
@@ -296,6 +363,7 @@ alter table public.cafes force row level security;
 alter table public.categories force row level security;
 alter table public.menu_items force row level security;
 alter table public.table_requests force row level security;
+alter table public.addons force row level security;
 
 -- ------------------------------------------------------- immutability guard
 -- Ownership and the public slug can never be reassigned through the API,
@@ -337,6 +405,10 @@ drop trigger if exists menu_items_guard_cafe on public.menu_items;
 create trigger menu_items_guard_cafe before update on public.menu_items
   for each row execute function public.tapino_guard_cafe_id();
 
+drop trigger if exists addons_guard_cafe on public.addons;
+create trigger addons_guard_cafe before update on public.addons
+  for each row execute function public.tapino_guard_cafe_id();
+
 drop trigger if exists table_requests_guard_cafe on public.table_requests;
 create trigger table_requests_guard_cafe before update on public.table_requests
   for each row execute function public.tapino_guard_cafe_id();
@@ -350,7 +422,7 @@ grant execute on function public.tapino_cafe_is_published(uuid) to anon, authent
 -- ------------------------------------------------------------------ grants
 -- RLS decides which ROWS; grants decide which COLUMNS/operations exist at all.
 revoke all on public.profiles, public.cafes, public.categories,
-  public.menu_items, public.table_requests from anon, authenticated;
+  public.menu_items, public.table_requests, public.addons from anon, authenticated;
 
 grant select, insert, update on public.profiles to authenticated;
 
@@ -372,10 +444,106 @@ grant select (id, cafe_id, category_id, name, description, price, popularity,
   on public.menu_items to anon;
 grant select, insert, update, delete on public.menu_items to authenticated;
 
--- anon: create requests only, cannot read them back.
-grant insert (cafe_id, table_number, type, total, items, status)
+grant select (id, cafe_id, category_id, name, price, is_available, sort_order,
+  created_at, updated_at)
+  on public.addons to anon;
+grant select, insert, update, delete on public.addons to authenticated;
+
+-- anon: create requests only, cannot read them back. `total` is NOT granted:
+-- the BEFORE INSERT trigger below computes it from real prices.
+grant insert (cafe_id, table_number, type, items, status)
   on public.table_requests to anon;
 grant select, insert, update, delete on public.table_requests to authenticated;
+
+-- ------------------------------------- table request total + rate limiting
+-- The client NEVER sets the amount: this trigger validates the items JSON
+-- shape and recomputes total from the real menu_items/addons prices of the
+-- same cafe. It also rate-limits anon spam per (cafe_id, table_number):
+-- at most 5 requests per table per minute (advisory lock serializes bursts).
+create or replace function public.tapino_prepare_table_request()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  line jsonb;
+  addon jsonb;
+  item_price bigint;
+  addon_price bigint;
+  computed bigint := 0;
+  recent int;
+begin
+  perform pg_advisory_xact_lock(hashtext(new.cafe_id::text || ':' || new.table_number::text));
+
+  select count(*) into recent
+  from public.table_requests
+  where cafe_id = new.cafe_id
+    and table_number = new.table_number
+    and created_at > now() - interval '1 minute';
+  if recent >= 5 then
+    raise exception 'rate limit: too many requests for this table, wait a minute'
+      using errcode = 'P0001';
+  end if;
+
+  if jsonb_typeof(new.items) <> 'array' or jsonb_array_length(new.items) > 50 then
+    raise exception 'items must be an array of at most 50 lines';
+  end if;
+
+  for line in select * from jsonb_array_elements(new.items)
+  loop
+    if jsonb_typeof(line) <> 'object'
+       or not (line ? 'id') or not (line ? 'qty')
+       or (line ->> 'id') !~ '^[0-9a-fA-F-]{36}$'
+       or jsonb_typeof(line -> 'qty') <> 'number'
+       or (line ->> 'qty')::numeric <> floor((line ->> 'qty')::numeric)
+       or (line ->> 'qty')::int not between 1 and 99 then
+      raise exception 'invalid order line';
+    end if;
+    if line ? 'addons' and (jsonb_typeof(line -> 'addons') <> 'array'
+       or jsonb_array_length(line -> 'addons') > 10) then
+      raise exception 'invalid addons';
+    end if;
+
+    select price into item_price
+    from public.menu_items
+    where id = (line ->> 'id')::uuid and cafe_id = new.cafe_id and is_available = true;
+    if item_price is null then
+      raise exception 'item not available in this cafe';
+    end if;
+    computed := computed + item_price * (line ->> 'qty')::int;
+
+    for addon in select * from jsonb_array_elements(coalesce(line -> 'addons', '[]'::jsonb))
+    loop
+      if jsonb_typeof(addon) <> 'object' or not (addon ? 'id')
+         or (addon ->> 'id') !~ '^[0-9a-fA-F-]{36}$' then
+        raise exception 'invalid addon';
+      end if;
+      select price into addon_price
+      from public.addons
+      where id = (addon ->> 'id')::uuid and cafe_id = new.cafe_id and is_available = true;
+      if addon_price is null then
+        raise exception 'addon not available in this cafe';
+      end if;
+      computed := computed + addon_price * (line ->> 'qty')::int;
+    end loop;
+  end loop;
+
+  if computed > 100000000 then
+    raise exception 'order total too large';
+  end if;
+  new.total := computed;
+  new.status := 'new';
+  return new;
+end;
+$$;
+
+revoke execute on function public.tapino_prepare_table_request() from public;
+
+drop trigger if exists table_requests_prepare on public.table_requests;
+create trigger table_requests_prepare
+  before insert on public.table_requests
+  for each row execute function public.tapino_prepare_table_request();
 
 -- Done. Next: put Project URL + anon public key into js/config.js
 -- (see docs/supabase-setup.md). Never use the service_role key in the app.
