@@ -1,0 +1,102 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="460" viewBox="0 0 720 460" role="img" aria-label="آدمک تاپینو: منو می‌خوای برای کافه‌ت؟ بدون هیچ هزینه‌ای بسپارش به ما!">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1a181e"/><stop offset="1" stop-color="#08080a"/>
+    </linearGradient>
+    <radialGradient id="body" cx="0.38" cy="0.3" r="0.95">
+      <stop offset="0" stop-color="#ffcd5c"/><stop offset="1" stop-color="#c47608"/>
+    </radialGradient>
+    <radialGradient id="head" cx="0.38" cy="0.3" r="0.95">
+      <stop offset="0" stop-color="#ffe096"/><stop offset="1" stop-color="#e8a434"/>
+    </radialGradient>
+    <linearGradient id="dome" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#464650"/><stop offset="1" stop-color="#121216"/>
+    </linearGradient>
+    <style>
+      .bob{animation:bob 1.6s ease-in-out infinite}
+      @keyframes bob{0%,100%{transform:translateY(0)}50%{transform:translateY(-10px)}}
+      .arm{transform-origin:329px 262px;animation:wave 1.2s ease-in-out infinite}
+      @keyframes wave{0%,100%{transform:rotate(0deg)}50%{transform:rotate(-22deg)}}
+      .bubble{transform-origin:368px 190px;animation:pop 3.2s ease-in-out infinite}
+      @keyframes pop{0%{transform:scale(.55);opacity:0}12%,88%{transform:scale(1);opacity:1}100%{transform:scale(.55);opacity:0}}
+      .nfc{animation:pulse 1.6s ease-out infinite}
+      .nfc2{animation-delay:.53s}.nfc3{animation-delay:1.06s}
+      @keyframes pulse{0%{opacity:.95}100%{opacity:0}}
+      .eye{transform-origin:center;animation:blink 3.4s infinite}
+      @keyframes blink{0%,92%,100%{transform:scaleY(1)}95%{transform:scaleY(.12)}}
+      text{font-family:Vazirmatn,Tahoma,sans-serif}
+    </style>
+  </defs>
+
+  <rect width="720" height="460" fill="url(#bg)"/>
+  <ellipse cx="240" cy="240" rx="185" ry="185" fill="#f5a623" opacity="0.10"/>
+  <ellipse cx="245" cy="415" rx="135" ry="17" fill="#000" opacity="0.55"/>
+
+  <g class="bob">
+    <!-- shoes -->
+    <rect x="177" y="379" width="56" height="26" rx="13" fill="#141418" stroke="#f5a623" stroke-width="3"/>
+    <rect x="261" y="379" width="56" height="26" rx="13" fill="#141418" stroke="#f5a623" stroke-width="3"/>
+    <!-- body -->
+    <ellipse cx="245" cy="300" rx="95" ry="105" fill="url(#body)" stroke="#784600" stroke-width="4"/>
+    <ellipse cx="245" cy="335" rx="58" ry="55" fill="#ffecbe" opacity="0.75"/>
+    <!-- bow tie -->
+    <polygon points="245,244 211,228 211,260" fill="#18181c"/>
+    <polygon points="245,244 279,228 279,260" fill="#18181c"/>
+    <circle cx="245" cy="244" r="9" fill="#f5a623"/>
+    <!-- left arm + phone -->
+    <line x1="163" y1="262" x2="107" y2="316" stroke="#c47608" stroke-width="26" stroke-linecap="round"/>
+    <rect x="49" y="216" width="56" height="104" rx="12" fill="#101014" stroke="#f5a623" stroke-width="3"/>
+    <rect x="57" y="226" width="40" height="82" rx="7" fill="#faf7f0"/>
+    <circle cx="77" cy="237" r="7" fill="#f5a623"/>
+    <line x1="65" y1="256" x2="89" y2="256" stroke="#b8b2a4" stroke-width="5" stroke-linecap="round"/>
+    <line x1="65" y1="276" x2="89" y2="276" stroke="#b8b2a4" stroke-width="5" stroke-linecap="round"/>
+    <line x1="65" y1="296" x2="89" y2="296" stroke="#b8b2a4" stroke-width="5" stroke-linecap="round"/>
+    <circle cx="107" cy="316" r="16" fill="#ffcd5c" stroke="#784600" stroke-width="3"/>
+    <!-- waving arm -->
+    <g class="arm">
+      <line x1="325" y1="262" x2="392" y2="196" stroke="#c47608" stroke-width="26" stroke-linecap="round"/>
+      <circle cx="398" cy="190" r="20" fill="#ffcd5c" stroke="#784600" stroke-width="3"/>
+      <line x1="398" y1="190" x2="414" y2="164" stroke="#ffcd5c" stroke-width="9" stroke-linecap="round"/>
+      <line x1="398" y1="190" x2="428" y2="178" stroke="#ffcd5c" stroke-width="9" stroke-linecap="round"/>
+      <line x1="398" y1="190" x2="426" y2="200" stroke="#ffcd5c" stroke-width="9" stroke-linecap="round"/>
+    </g>
+    <!-- NFC waves -->
+    <g fill="none" stroke="#ffbe45" stroke-width="7" stroke-linecap="round">
+      <path class="nfc" d="M438 140 a42 42 0 0 1 0 60"/>
+      <path class="nfc nfc2" d="M462 122 a68 68 0 0 1 0 96"/>
+      <path class="nfc nfc3" d="M486 104 a94 94 0 0 1 0 132"/>
+    </g>
+    <!-- head -->
+    <ellipse cx="245" cy="145" rx="84" ry="75" fill="url(#head)" stroke="#784600" stroke-width="4"/>
+    <ellipse cx="195" cy="160" rx="16" ry="12" fill="#ff785a" opacity="0.45"/>
+    <ellipse cx="295" cy="160" rx="16" ry="12" fill="#ff785a" opacity="0.45"/>
+    <g class="eye">
+      <ellipse cx="211" cy="133" rx="15" ry="17" fill="#fff"/>
+      <ellipse cx="279" cy="133" rx="15" ry="17" fill="#fff"/>
+      <circle cx="211" cy="136" r="8" fill="#1e160a"/>
+      <circle cx="279" cy="136" r="8" fill="#1e160a"/>
+      <circle cx="214" cy="132" r="3" fill="#fff"/>
+      <circle cx="282" cy="132" r="3" fill="#fff"/>
+    </g>
+    <path d="M193 108 a20 14 0 0 1 36 -4" fill="none" stroke="#5a3700" stroke-width="6" stroke-linecap="round"/>
+    <path d="M261 104 a20 14 0 0 1 36 4" fill="none" stroke="#5a3700" stroke-width="6" stroke-linecap="round"/>
+    <path d="M215 162 a34 26 0 0 0 60 0" fill="none" stroke="#5a2800" stroke-width="7" stroke-linecap="round"/>
+    <!-- cloche hat -->
+    <path d="M147 62 a98 60 0 0 1 196 0 Z" fill="url(#dome)" stroke="#f5a623" stroke-width="5"/>
+    <rect x="137" y="58" width="216" height="14" rx="7" fill="#f5a623"/>
+    <circle cx="245" cy="0" r="13" fill="#ffbe45" stroke="#784600" stroke-width="3" transform="translate(0 14)"/>
+    <path d="M180 44 a72 40 0 0 1 52 -30" fill="none" stroke="#fff" stroke-width="8" stroke-linecap="round" opacity="0.55"/>
+  </g>
+
+  <!-- speech bubble -->
+  <g class="bubble">
+    <rect x="362" y="34" width="332" height="168" rx="28" fill="#fffcf4" stroke="#f5a623" stroke-width="5"/>
+    <polygon points="398,196 368,244 454,198" fill="#fffcf4" stroke="#f5a623" stroke-width="4"/>
+    <text x="528" y="88" text-anchor="middle" font-size="29" font-weight="800" fill="#1c1a15">منو می‌خوای برای کافه‌ت؟</text>
+    <text x="528" y="132" text-anchor="middle" font-size="29" font-weight="800" fill="#1c1a15">بدون هیچ هزینه‌ای</text>
+    <text x="528" y="182" text-anchor="middle" font-size="36" font-weight="900" fill="#b06a00">بسپارش به ما!</text>
+  </g>
+
+  <text x="694" y="432" text-anchor="end" font-size="25" font-weight="900" fill="#ffbe45" font-family="Arial,sans-serif">Tapino</text>
+  <text x="330" y="432" text-anchor="end" font-size="22" font-weight="700" fill="#f5f2ea">منوی هوشمند، فقط با یک تپ</text>
+</svg>
