@@ -50,7 +50,7 @@ test("cartTotals includes addons, service and tax", () => {
 
 test("splitBill rounds up per person and reports exact difference", () => {
   assert.deepEqual(splitBill(100000, 3),
-    { perPerson: 34000, people: 3, totalCollected: 102000, difference: 2000 });
+    { perPerson: 34000, exactPerPerson: 100000 / 3, people: 3, totalCollected: 102000, roundingSurplus: 2000, difference: 2000 });
   assert.equal(splitBill(100000, 0).perPerson, 100000);
   assert.equal(splitBill(100000, 2).difference, 0);
 });
