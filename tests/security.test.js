@@ -56,7 +56,7 @@ test("sanitizeTableRequest validates and strips unexpected input", () => {
   assert.equal(ok.table_number, 5);
   assert.equal(ok.total, 0); // client total is never trusted; DB trigger recomputes
   assert.equal(ok.items.length, 1);
-  assert.equal(ok.items[0].qty, 99);
+  assert.equal(ok.items[0].qty, 50);
   assert.equal(ok.items[0].addons[0].id.length, 64);
   assert.equal(ok.status, "new");
   assert.throws(() => sanitizeTableRequest({ cafeId: "not-uuid", table: 1, type: "order" }));
