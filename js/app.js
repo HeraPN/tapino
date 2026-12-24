@@ -1,5 +1,12 @@
 import { faNum, formatPrice, bulkPriceChange, cartTotals, splitBill, filterItems, menuEngineering, isOpenNow, shortCode, validateItem } from "./core.js";
 import { SAMPLE_CAFE, SAMPLE_ITEMS, CATEGORIES, ADDONS } from "./data.js";
+import { SUPABASE_CONFIG } from "./config.js";
+import { createDataLayer, parseCafeSlug, normalizeSlug, isValidSlug, customerMenuUrl } from "./supabase-client.js";
+
+const db = createDataLayer(SUPABASE_CONFIG);
+const IS_REAL = db.isReal;
+let adminCafeLoaded = false;
+let publicCafeId = null;
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -27,6 +34,7 @@ const KEY = "tapino-state-v1";
 function seed() {
   return {
     cafe: structuredClone(SAMPLE_CAFE),
+    categories: CATEGORIES.slice(1),
     items: structuredClone(SAMPLE_ITEMS),
     cart: [],
     requests: [],
@@ -37,7 +45,25 @@ function seed() {
 }
 let state;
 try { state = JSON.parse(localStorage.getItem(KEY)) || seed(); } catch { state = seed(); }
-const save = () => localStorage.setItem(KEY, JSON.stringify(state));
+if (!Array.isArray(state.categories) || !state.categories.length) state.categories = CATEGORIES.slice(1);
+const save = () => { if (!IS_REAL) localStorage.setItem(KEY, JSON.stringify(state)); };
+
+function modeBanner() {
+  if (!IS_REAL) {
+    return `<div class="mode-banner demo" role="note">⚠ <b>حالت دمو:</b> دیتابیس واقعی وصل نیست؛ اطلاعات فقط روی همین دستگاه ذخیره می‌شود و پنل مدیر قفل ندارد. برای نسخه واقعی طبق <a href="#/guide">راهنما</a> Supabase را وصل کن.</div>`;
+  }
+  const session = db.getSession();
+  return `<div class="mode-banner real" role="note">🔒 <b>حالت واقعی:</b> ${session ? `وارد شده‌ای با <b dir="ltr">${esc(session.user?.email || "")}</b>؛ فقط کافه خودت را می‌بینی.` : "برای پنل مدیر باید وارد شوی؛ مشتری‌ها بدون ورود فقط منوی منتشرشده را می‌بینند."}</div>`;
+}
+
+async function persistItem(item) {
+  if (!IS_REAL || !state.cafe.id) return item;
+  const saved = await db.saveItem(item, state.cafe.id);
+  const i = state.items.findIndex((x) => x.id === item.id);
+  if (i >= 0) state.items[i] = saved;
+  if (saved.category && !state.categories.includes(saved.category)) state.categories.push(saved.category);
+  return saved;
+}
 
 let toastTimer;
 function toast(msg) {
@@ -159,7 +185,7 @@ function menuView(params) {
       </select>
       <label class="checkrow" style="margin:0"><input type="checkbox" id="only-av" ${menuUI.onlyAvailable ? "checked" : ""}/> فقط موجودها</label>
     </div>
-    <div class="chips" id="cat-chips">${CATEGORIES.map((c) => `<button class="chip ${menuUI.category === c ? "active" : ""}" data-cat="${esc(c)}">${esc(c)}</button>`).join("")}</div>
+    <div class="chips" id="cat-chips">${["همه", ...state.categories].map((c) => `<button class="chip ${menuUI.category === c ? "active" : ""}" data-cat="${esc(c)}">${esc(c)}</button>`).join("")}</div>
     <div class="chips" id="tag-chips">${["پرفروش", "پیشنهاد سرآشپز", "گیاهی", "تند", "جدید"].map((t) => `<button class="chip ${menuUI.tag === t ? "active" : ""}" data-tag="${esc(t)}">${esc(t)}</button>`).join("")}</div>
   </div></div>
   <section class="wrap"><div class="items" id="items"></div></section>
@@ -276,7 +302,17 @@ function openCart() {
     state.cart = state.cart.filter((l) => l.key !== b.dataset.remove); save();
     renderItems(); renderCartBar(); openCart();
   });
-  const request = (type, msg) => {
+  const request = async (type, msg) => {
+    if (IS_REAL && publicCafeId) {
+      try {
+        await db.createTableRequest({
+          cafeId: publicCafeId, table: state.table, type, total: t.total,
+          items: state.cart.map((l) => ({ id: l.id, qty: l.qty, addons: (l.addons || []).map((a) => a.id) })),
+        });
+        toast(msg);
+      } catch (err) { toast(err.message); }
+      return;
+    }
     state.requests.unshift({ type, table: state.table, at: new Date().toISOString(), total: t.total });
     save(); toast(msg);
   };
@@ -320,9 +356,24 @@ function adminView() {
   const kindFa = { star: "⭐ ستاره", plowhorse: "پرفروش کم‌سود", puzzle: "پرسود کم‌فروش", dog: "ضعیف" };
   return `
   <section class="wrap section" style="padding-top:34px">
-    <span class="tag">دموی پنل مدیر</span>
+    <span class="tag">${IS_REAL ? "پنل خصوصی مدیر" : "دموی پنل مدیر"}</span>
     <h1 style="font-size:clamp(28px,5vw,42px)">پنل مدیر ${esc(state.cafe.name)}</h1>
-    <p class="lead">همه تغییرها همین‌جا ذخیره می‌شوند و بلافاصله در منوی مشتری دیده می‌شوند. داده‌ها فقط روی همین دستگاه‌اند؛ هر وقت خواستی خروجی بگیر.</p>
+    <p class="lead">${IS_REAL
+      ? "این پنل فقط مال توست: کافه، منو، قیمت‌ها، هزینه‌های مواد و درخواست‌های میزت را هیچ مدیر یا مشتری دیگری نمی‌بیند. تغییرها در دیتابیس خصوصی ذخیره می‌شوند."
+      : "همه تغییرها همین‌جا ذخیره می‌شوند و بلافاصله در منوی مشتری دیده می‌شوند. داده‌ها فقط روی همین دستگاه‌اند؛ هر وقت خواستی خروجی بگیر."}</p>
+    ${IS_REAL ? `<div class="card" style="margin-bottom:22px">
+      <div class="toolbar" style="justify-content:space-between">
+        <label class="checkrow" style="margin:0"><input type="checkbox" id="cafe-published" ${state.cafe.isPublished ? "checked" : ""}/> منو برای مشتری منتشر شده باشد</label>
+        <button class="btn btn-sm btn-ghost" id="logout-btn">خروج از حساب</button>
+      </div>
+      <p class="muted">لینک منوی مشتری (همین را روی کارت NFC بنویس):</p>
+      <div class="toolbar">
+        <input id="customer-link" readonly dir="ltr" style="text-align:left" value="${esc(customerMenuUrl(location.origin, location.pathname, state.cafe.slug, 5))}"/>
+        <button class="btn btn-gold" id="copy-link-btn">کپی لینک</button>
+      </div>
+      ${state.items.length === 0 ? `<p class="muted">هنوز آیتمی نداری؛ از منوی نمونه شروع کن و بعد قیمت‌ها را مال خودت کن.</p>
+      <button class="btn btn-gold" id="seed-btn">ساختن منوی نمونه در کافه من</button>` : ""}
+    </div>` : ""}
     <div class="stats">
       <div class="stat"><b>${faNum(state.stats.taps)}</b>لمس کارت (نمونه)</div>
       <div class="stat"><b>${faNum(state.stats.views)}</b>بازدید منو (نمونه)</div>
@@ -336,7 +387,7 @@ function adminView() {
       <div class="toolbar">
         <select id="bulk-mode" style="width:auto"><option value="percent">درصدی</option><option value="fixed">مبلغ ثابت (تومان)</option></select>
         <input id="bulk-value" type="number" value="10" style="width:130px" aria-label="مقدار تغییر"/>
-        <select id="bulk-cat" style="width:auto"><option value="">همه دسته‌ها</option>${CATEGORIES.slice(1).map((c) => `<option>${esc(c)}</option>`).join("")}</select>
+        <select id="bulk-cat" style="width:auto"><option value="">همه دسته‌ها</option>${state.categories.map((c) => `<option>${esc(c)}</option>`).join("")}</select>
         <select id="bulk-round" style="width:auto"><option value="1000">گرد به هزار تومان</option><option value="5000">گرد به پنج هزار</option><option value="10000">گرد به ده هزار</option><option value="1">بدون گرد کردن</option></select>
         <button class="btn btn-gold" id="bulk-apply">اعمال روی قیمت‌ها</button>
       </div>
@@ -359,7 +410,7 @@ function adminView() {
       <form class="card" id="add-form">
         <h2>افزودن آیتم جدید</h2>
         <div class="field"><label>نام</label><input name="name" required placeholder="مثلاً موکا"/></div>
-        <div class="field"><label>دسته</label><select name="category">${CATEGORIES.slice(1).map((c) => `<option>${esc(c)}</option>`).join("")}</select></div>
+        <div class="field"><label>دسته</label><select name="category">${state.categories.map((c) => `<option>${esc(c)}</option>`).join("")}</select></div>
         <div class="field"><label>توضیح کوتاه</label><input name="desc" placeholder="یک جمله حسی و صادقانه"/></div>
         <div class="toolbar">
           <div class="grow field"><label>قیمت (تومان)</label><input name="price" type="number" min="1" required/></div>
@@ -377,7 +428,7 @@ function adminView() {
     <div class="grid grid-2" style="margin-top:22px">
       <div class="card">
         <h2>درخواست‌های میز</h2>
-        ${state.requests.length ? state.requests.slice(0, 10).map((r) => `<div class="line-row"><span>${r.type === "waiter" ? "صدا زدن گارسون" : r.type === "bill" ? "درخواست صورت‌حساب" : "سفارش"} — میز ${faNum(r.table)}</span><span class="muted">${new Date(r.at).toLocaleTimeString("fa-IR")}</span></div>`).join("") : '<p class="muted">هنوز درخواستی ثبت نشده؛ از منوی مشتری امتحان کن.</p>'}
+        ${state.requests.length ? state.requests.slice(0, 10).map((r) => `<div class="line-row"><span>${r.type === "waiter" ? "صدا زدن گارسون" : r.type === "bill" ? "درخواست صورت‌حساب" : "سفارش"} — میز ${faNum(r.table)}${r.status === "done" ? ' <span class="tag green">انجام شد</span>' : ""}</span><span class="muted">${new Date(r.at).toLocaleTimeString("fa-IR")}${IS_REAL && r.id && r.status !== "done" ? ` <button class="btn btn-sm btn-ghost" data-req-done="${r.id}">انجام شد</button>` : ""}</span></div>`).join("") : '<p class="muted">هنوز درخواستی ثبت نشده؛ از منوی مشتری امتحان کن.</p>'}
       </div>
       <div class="card">
         <h2>داده و پشتیبان</h2>
@@ -396,30 +447,38 @@ function adminView() {
 }
 
 function bindAdmin() {
-  $$("[data-edit]").forEach((input) => input.onchange = () => {
+  $$("[data-edit]").forEach((input) => input.onchange = async () => {
     const item = state.items.find((i) => i.id === input.dataset.id);
     const field = input.dataset.edit;
     item[field] = field === "name" ? input.value : Math.max(0, Number(input.value) || 0);
-    save(); toast("ذخیره شد و در منوی مشتری اعمال شد");
+    save();
+    try { await persistItem(item); toast(IS_REAL ? "در دیتابیس خصوصی ذخیره شد" : "ذخیره شد و در منوی مشتری اعمال شد"); }
+    catch (err) { toast(err.message); }
   });
-  $$("[data-avail]").forEach((c) => c.onchange = () => {
+  $$("[data-avail]").forEach((c) => c.onchange = async () => {
     const item = state.items.find((i) => i.id === c.dataset.avail);
     item.available = c.checked; save();
+    try { await persistItem(item); } catch (err) { toast(err.message); return; }
     toast(c.checked ? `«${item.name}» موجود شد` : `«${item.name}» تمام‌شده علامت خورد`);
   });
-  $$("[data-del]").forEach((b) => b.onclick = () => {
+  $$("[data-del]").forEach((b) => b.onclick = async () => {
+    try { if (IS_REAL) await db.deleteItem(b.dataset.del); }
+    catch (err) { toast(err.message); return; }
     state.items = state.items.filter((i) => i.id !== b.dataset.del); save(); route();
   });
-  $("#bulk-apply").onclick = () => {
+  $("#bulk-apply").onclick = async () => {
     state.items = bulkPriceChange(state.items, {
       mode: $("#bulk-mode").value,
       value: Number($("#bulk-value").value) || 0,
       roundStep: Number($("#bulk-round").value),
       category: $("#bulk-cat").value || null,
     });
-    save(); toast("قیمت‌ها به‌روز شدند"); route();
+    save();
+    try { if (IS_REAL) { for (const item of state.items) await persistItem(item); } }
+    catch (err) { toast(err.message); return; }
+    toast("قیمت‌ها به‌روز شدند"); route();
   };
-  $("#add-form").onsubmit = (e) => {
+  $("#add-form").onsubmit = async (e) => {
     e.preventDefault();
     const f = new FormData(e.target);
     const item = {
@@ -429,7 +488,9 @@ function bindAdmin() {
     };
     const errors = validateItem(item);
     if (errors.length) { toast(errors[0]); return; }
-    state.items.unshift(item); save(); toast("آیتم جدید به منو اضافه شد"); route();
+    state.items.unshift(item); save();
+    try { await persistItem(item); } catch (err) { toast(err.message); return; }
+    toast("آیتم جدید به منو اضافه شد"); route();
   };
   $("#export-btn").onclick = () => {
     const blob = new Blob([JSON.stringify({ cafe: state.cafe, items: state.items }, null, 2)], { type: "application/json" });
@@ -446,11 +507,44 @@ function bindAdmin() {
     } catch { toast("فایل معتبر نیست"); }
   };
   $("#reset-btn").onclick = () => { state = seed(); save(); toast("دمو بازنشانی شد"); route(); };
-  $("#cafe-save").onclick = () => {
+  $("#cafe-save").onclick = async () => {
     state.cafe.name = $("#cafe-name").value.trim() || state.cafe.name;
     state.cafe.wifi = $("#cafe-wifi").value.trim();
-    save(); toast("مشخصات کافه ذخیره شد");
+    save();
+    try { if (IS_REAL) state.cafe = await db.saveCafe(state.cafe); toast("مشخصات کافه ذخیره شد"); }
+    catch (err) { toast(err.message); }
   };
+  if (IS_REAL) {
+    $("#logout-btn").onclick = async () => { await db.signOut(); adminCafeLoaded = false; location.hash = "#/login"; route(); };
+    $("#copy-link-btn").onclick = async () => {
+      try { await navigator.clipboard.writeText($("#customer-link").value); toast("لینک منوی مشتری کپی شد"); }
+      catch { $("#customer-link").select(); toast("لینک را دستی کپی کن"); }
+    };
+    $("#cafe-published").onchange = async (e) => {
+      state.cafe.isPublished = e.target.checked;
+      try {
+        state.cafe = await db.saveCafe(state.cafe);
+        toast(state.cafe.isPublished ? "منو منتشر شد؛ مشتری‌ها حالا می‌بینندش" : "منو از انتشار خارج شد؛ مشتری‌ها دیگر نمی‌بینندش");
+      } catch (err) { toast(err.message); }
+    };
+    const seedBtn = $("#seed-btn");
+    if (seedBtn) seedBtn.onclick = async () => {
+      seedBtn.disabled = true;
+      try {
+        for (const sample of SAMPLE_ITEMS) {
+          const saved = await db.saveItem({ ...structuredClone(sample), id: "new" }, state.cafe.id);
+          state.items.push(saved);
+          if (!state.categories.includes(saved.category)) state.categories.push(saved.category);
+        }
+        toast("منوی نمونه ساخته شد؛ حالا قیمت‌ها را مال خودت کن");
+        route();
+      } catch (err) { toast(err.message); seedBtn.disabled = false; }
+    };
+    $$("[data-req-done]").forEach((b) => b.onclick = async () => {
+      try { await db.markRequestDone(b.dataset.reqDone); const r = state.requests.find((x) => x.id === b.dataset.reqDone); if (r) r.status = "done"; route(); }
+      catch (err) { toast(err.message); }
+    });
+  }
 }
 
 /* ---------- card designer ---------- */
@@ -613,18 +707,152 @@ function guideView() {
   </section>`;
 }
 
+/* ---------- auth (real mode) ---------- */
+let authMode = "login";
+function loginView() {
+  return `
+  <section class="wrap section" style="max-width:480px;padding-top:40px">
+    <span class="tag">🔒 ورود مدیر</span>
+    <h1 style="font-size:clamp(26px,5vw,38px)">${authMode === "login" ? "وارد پنل خصوصی‌ات شو" : "حساب مدیر بساز"}</h1>
+    <p class="lead">هر مدیر فقط کافه و اطلاعات خودش را می‌بیند. مشتری‌ها برای دیدن منو نیازی به حساب ندارند.</p>
+    <form class="card" id="auth-form">
+      <div class="field"><label>ایمیل</label><input name="email" type="email" required dir="ltr" style="text-align:left" autocomplete="email" placeholder="you@example.com"/></div>
+      <div class="field"><label>رمز عبور</label><input name="password" type="password" required minlength="6" dir="ltr" style="text-align:left" autocomplete="${authMode === "login" ? "current-password" : "new-password"}" placeholder="حداقل ۶ حرف"/></div>
+      <button class="btn btn-gold btn-block" id="auth-submit">${authMode === "login" ? "ورود" : "ثبت‌نام"}</button>
+      <button type="button" class="btn btn-ghost btn-block" id="auth-toggle" style="margin-top:10px">${authMode === "login" ? "حساب نداری؟ ثبت‌نام کن" : "حساب داری؟ وارد شو"}</button>
+    </form>
+  </section>`;
+}
+
+function bindLogin() {
+  $("#auth-toggle").onclick = () => { authMode = authMode === "login" ? "signup" : "login"; route(); };
+  $("#auth-form").onsubmit = async (e) => {
+    e.preventDefault();
+    const f = new FormData(e.target);
+    const btn = $("#auth-submit");
+    btn.disabled = true;
+    try {
+      if (authMode === "signup") {
+        const { needsEmailConfirmation } = await db.signUp(f.get("email").trim(), f.get("password"));
+        if (needsEmailConfirmation) {
+          toast("ثبت‌نام انجام شد؛ ایمیلت را تأیید کن و بعد وارد شو");
+          authMode = "login"; route(); return;
+        }
+        toast("حسابت ساخته شد؛ خوش آمدی");
+      } else {
+        await db.signIn(f.get("email").trim(), f.get("password"));
+        toast("خوش برگشتی");
+      }
+      adminCafeLoaded = false;
+      location.hash = "#/admin";
+      route();
+    } catch (err) {
+      toast(err.message);
+      btn.disabled = false;
+    }
+  };
+}
+
+function createCafeView() {
+  return `
+  <section class="wrap section" style="max-width:520px;padding-top:40px">
+    <span class="tag">قدم اول</span>
+    <h1 style="font-size:clamp(26px,5vw,38px)">کافه‌ات را بساز</h1>
+    <p class="lead">این کافه فقط مال حساب توست. شناسه انگلیسی (slug) همان چیزی است که در لینک منوی مشتری و روی کارت NFC می‌آید.</p>
+    <form class="card" id="cafe-form">
+      <div class="field"><label>نام کافه یا رستوران</label><input name="name" required placeholder="مثلاً کافه آفتاب"/></div>
+      <div class="field"><label>شناسه انگلیسی لینک (slug)</label>
+        <input name="slug" required dir="ltr" style="text-align:left" placeholder="cafe-aftab" pattern="[a-z0-9]+(-[a-z0-9]+)*"/>
+        <small class="muted">فقط حرف کوچک انگلیسی، عدد و خط تیره؛ حداقل ۳ حرف. بعداً روی کارت چاپ می‌شود، پس خوب انتخابش کن.</small></div>
+      <button class="btn btn-gold btn-block" id="cafe-submit">ساختن کافه من</button>
+      <button type="button" class="btn btn-ghost btn-block" id="cafe-logout" style="margin-top:10px">خروج از حساب</button>
+    </form>
+  </section>`;
+}
+
+function bindCreateCafe() {
+  $("#cafe-logout").onclick = async () => { await db.signOut(); location.hash = "#/login"; route(); };
+  $("#cafe-form").onsubmit = async (e) => {
+    e.preventDefault();
+    const f = new FormData(e.target);
+    const slug = normalizeSlug(f.get("slug"));
+    if (!isValidSlug(slug)) { toast("شناسه لینک معتبر نیست؛ فقط حرف کوچک انگلیسی، عدد و خط تیره"); return; }
+    const btn = $("#cafe-submit");
+    btn.disabled = true;
+    try {
+      state.cafe = await db.createCafe({ name: f.get("name").trim(), slug });
+      state.items = []; state.categories = []; state.requests = [];
+      adminCafeLoaded = true;
+      toast("کافه‌ات ساخته شد");
+      route();
+    } catch (err) {
+      toast(/duplicate|unique/i.test(err.raw || "") ? "این شناسه قبلاً گرفته شده؛ یک شناسه دیگر انتخاب کن" : err.message);
+      btn.disabled = false;
+    }
+  };
+}
+
+function notFoundMenuView(slug) {
+  return `
+  <section class="wrap section" style="max-width:560px;text-align:center;padding-top:60px">
+    <h1 style="font-size:clamp(26px,5vw,38px)">این منو پیدا نشد</h1>
+    <p class="lead" style="margin:0 auto">کافه‌ای با شناسه <b dir="ltr">${esc(slug)}</b> منتشر نشده است. لینک روی کارت را بررسی کن یا از کارکنان کافه کمک بگیر.</p>
+    <div class="hero-cta"><a class="btn btn-gold" href="#/">صفحه اصلی تاپینو</a></div>
+  </section>`;
+}
+
 /* ---------- router ---------- */
-function route() {
+async function route() {
   const hash = location.hash.slice(1) || "/";
   const [path, qs] = hash.split("?");
   const params = new URLSearchParams(qs || "");
   const app = $("#app");
+  const render = (html, bind) => { app.innerHTML = modeBanner() + html; if (bind) bind(); };
   window.scrollTo(0, 0);
-  if (path === "/menu") { app.innerHTML = menuView(params); bindMenu(); }
-  else if (path === "/admin") { app.innerHTML = adminView(); bindAdmin(); }
-  else if (path === "/designer") { app.innerHTML = designerView(); bindDesigner(); }
-  else if (path === "/guide") { app.innerHTML = guideView(); }
-  else { app.innerHTML = landingView(); }
+  try {
+    if (path === "/menu") {
+      const slug = parseCafeSlug(location.search, location.hash);
+      if (IS_REAL && slug) {
+        render(`<section class="wrap section"><p class="muted">در حال بارگذاری منو…</p></section>`);
+        const data = await db.loadPublicMenu(slug);
+        if (!data) { render(notFoundMenuView(slug)); return; }
+        state.cafe = data.cafe;
+        state.categories = data.categories;
+        state.items = data.items;
+        state.cart = [];
+        publicCafeId = data.cafe.id;
+      } else {
+        publicCafeId = null;
+      }
+      render(menuView(params), bindMenu);
+    } else if (path === "/login") {
+      if (!IS_REAL) { location.hash = "#/admin"; return; }
+      if (db.canAccessAdmin()) { location.hash = "#/admin"; return; }
+      render(loginView(), bindLogin);
+    } else if (path === "/admin") {
+      if (IS_REAL && !db.canAccessAdmin()) {
+        // Guard: no session → no admin panel in real mode.
+        render(loginView(), bindLogin);
+        return;
+      }
+      if (IS_REAL && !adminCafeLoaded) {
+        render(`<section class="wrap section"><p class="muted">در حال بارگذاری کافه تو…</p></section>`);
+        const cafe = await db.getMyCafe();
+        if (!cafe) { render(createCafeView(), bindCreateCafe); return; }
+        state.cafe = cafe;
+        const data = await db.listMyItems(cafe.id);
+        state.categories = data.categories;
+        state.items = data.items;
+        state.requests = await db.listMyRequests(cafe.id);
+        adminCafeLoaded = true;
+      }
+      render(adminView(), bindAdmin);
+    } else if (path === "/designer") { render(designerView(), bindDesigner); }
+    else if (path === "/guide") { render(guideView()); }
+    else { render(landingView()); }
+  } catch (err) {
+    render(`<section class="wrap section"><div class="empty">${esc(err.message || "خطایی پیش آمد")}<br/><button class="btn btn-gold" onclick="location.reload()">تلاش دوباره</button></div></section>`);
+  }
 }
 window.addEventListener("hashchange", route);
 route();
