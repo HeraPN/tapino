@@ -1,0 +1,394 @@
+// Tapino data layer — Supabase Auth + PostgREST over plain fetch.
+// No SDK dependency: works on GitHub Pages and keeps the bundle at zero.
+//
+// Modes:
+//   * demo  — js/config.js is empty. App keeps the local sample data and
+//             shows a clear "حالت دمو" banner. Nothing leaves the browser.
+//   * real  — config filled. Managers log in with email + password and see
+//             ONLY their own cafe (enforced by Row Level Security in
+//             supabase/schema.sql, not just by this UI). Customers open
+//             #/menu?cafe=<slug> with no account and read the published
+//             menu through the anon key; private columns such as item
+//             `cost` are never selected here and are not granted to anon.
+
+const SESSION_KEY = "tapino-session-v2";
+
+export function isConfigured(config) {
+  if (!config) return false;
+  const url = String(config.url || "").trim();
+  const key = String(config.anonKey || "").trim();
+  if (!url || !key) return false;
+  if (/YOUR-PROJECT|example|placeholder/i.test(url) || /placeholder/i.test(key)) return false;
+  try {
+    const u = new URL(url);
+    return u.protocol === "https:" && u.hostname.endsWith(".supabase.co");
+  } catch {
+    return false;
+  }
+}
+
+export function modeOf(config) {
+  return isConfigured(config) ? "real" : "demo";
+}
+
+/** Admin guard decision: demo is open (sample data), real needs a session. */
+export function canAccessAdmin(mode, session) {
+  if (mode === "demo") return true;
+  return Boolean(session && session.access_token && session.user && session.user.id);
+}
+
+export function normalizeSlug(raw) {
+  return String(raw || "")
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9-]+/g, "-")
+    .replace(/-+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 60);
+}
+
+export function isValidSlug(slug) {
+  return /^[a-z0-9]+(-[a-z0-9]+)*$/.test(slug || "") && slug.length >= 3 && slug.length <= 60;
+}
+
+/**
+ * Cafe slug may arrive as ?cafe=slug (before the hash, e.g. on an NFC card)
+ * or inside the hash route: #/menu?cafe=slug&table=5
+ */
+export function parseCafeSlug(search = "", hash = "") {
+  const fromSearch = new URLSearchParams(String(search).replace(/^\?/, "")).get("cafe");
+  if (fromSearch) return normalizeSlug(fromSearch);
+  const qs = String(hash).split("?")[1] || "";
+  const fromHash = new URLSearchParams(qs).get("cafe");
+  return fromHash ? normalizeSlug(fromHash) : "";
+}
+
+export function customerMenuUrl(origin, pathname, slug, table) {
+  const base = `${origin}${pathname}#/menu?cafe=${encodeURIComponent(slug)}`;
+  return table ? `${base}&table=${encodeURIComponent(table)}` : base;
+}
+
+/** DB cafe row → app cafe shape. Never carries owner_id to the customer UI. */
+export function mapCafeRow(row) {
+  if (!row) return null;
+  return {
+    id: row.id,
+    name: row.name || "",
+    slug: row.slug || "",
+    type: row.type || "کافه",
+    city: row.city || "",
+    address: row.address || "",
+    phone: row.phone || "",
+    instagram: row.instagram || "",
+    wifi: row.wifi_password || "",
+    hours: { open: row.open_time || "08:00", close: row.close_time || "23:30" },
+    serviceRate: Number(row.service_rate ?? 0.1),
+    taxRate: Number(row.tax_rate ?? 0.1),
+    orderNote: row.order_note || "",
+    isPublished: Boolean(row.is_published),
+  };
+}
+
+export function cafeToRow(cafe) {
+  return {
+    name: cafe.name,
+    slug: normalizeSlug(cafe.slug),
+    type: cafe.type || "کافه",
+    city: cafe.city || "",
+    address: cafe.address || "",
+    phone: cafe.phone || "",
+    instagram: cafe.instagram || "",
+    wifi_password: cafe.wifi || "",
+    open_time: cafe.hours?.open || "08:00",
+    close_time: cafe.hours?.close || "23:30",
+    service_rate: Number(cafe.serviceRate ?? 0.1),
+    tax_rate: Number(cafe.taxRate ?? 0.1),
+    order_note: cafe.orderNote || "",
+    is_published: Boolean(cafe.isPublished),
+  };
+}
+
+/** DB menu item row → app item shape. Public rows have no cost → cost stays 0. */
+export function mapItemRow(row, categoryName = "") {
+  return {
+    id: row.id,
+    cafeId: row.cafe_id,
+    categoryId: row.category_id || null,
+    name: row.name || "",
+    category: categoryName || row.category || "",
+    price: Number(row.price) || 0,
+    cost: Number(row.cost) || 0,
+    popularity: Number(row.popularity ?? 50),
+    available: row.is_available !== false,
+    tags: row.tags || [],
+    desc: row.description || "",
+    ingredients: row.ingredients || [],
+    allergens: row.allergens || [],
+    prepMin: Number(row.prep_minutes ?? 5),
+    kcal: Number(row.kcal) || 0,
+    hue: Number(row.hue ?? 35),
+    icon: row.icon || "plate",
+    sortOrder: Number(row.sort_order) || 0,
+  };
+}
+
+export function itemToRow(item, cafeId, categoryId = null) {
+  return {
+    cafe_id: cafeId,
+    category_id: categoryId,
+    name: item.name,
+    description: item.desc || "",
+    price: Math.round(Number(item.price) || 0),
+    cost: Math.round(Number(item.cost) || 0),
+    popularity: Math.min(100, Math.max(0, Math.round(Number(item.popularity ?? 50)))),
+    is_available: item.available !== false,
+    tags: item.tags || [],
+    ingredients: item.ingredients || [],
+    allergens: item.allergens || [],
+    prep_minutes: Math.max(0, Math.round(Number(item.prepMin ?? 5))),
+    kcal: Math.max(0, Math.round(Number(item.kcal) || 0)),
+    hue: Math.min(360, Math.max(0, Math.round(Number(item.hue ?? 35)))),
+    icon: item.icon || "plate",
+    sort_order: Math.round(Number(item.sortOrder) || 0),
+  };
+}
+
+// Public column lists — deliberately exclude cafes.owner_id and menu_items.cost.
+export const PUBLIC_CAFE_COLUMNS =
+  "id,name,slug,type,city,address,phone,instagram,wifi_password,open_time,close_time,service_rate,tax_rate,order_note,is_published";
+export const PUBLIC_ITEM_COLUMNS =
+  "id,cafe_id,category_id,name,description,price,popularity,is_available,tags,ingredients,allergens,prep_minutes,kcal,hue,icon,sort_order";
+export const OWNER_ITEM_COLUMNS = `${PUBLIC_ITEM_COLUMNS},cost`;
+
+export function friendlyAuthError(message = "") {
+  const m = String(message).toLowerCase();
+  if (m.includes("invalid login credentials")) return "ایمیل یا رمز عبور اشتباه است.";
+  if (m.includes("already registered") || m.includes("already exists")) return "با این ایمیل قبلاً ثبت‌نام شده؛ وارد شو.";
+  if (m.includes("password should be at least")) return "رمز عبور باید حداقل ۶ حرف باشد.";
+  if (m.includes("email not confirmed")) return "اول ایمیلت را از لینکی که برایت فرستاده شده تأیید کن، بعد وارد شو.";
+  if (m.includes("rate limit") || m.includes("too many")) return "تلاش‌ها زیاد شده؛ چند دقیقه صبر کن و دوباره امتحان کن.";
+  if (m.includes("failed to fetch") || m.includes("network")) return "اتصال به سرور برقرار نشد؛ اینترنت را بررسی کن و دوباره امتحان کن.";
+  return "یک خطا پیش آمد؛ دوباره امتحان کن.";
+}
+
+function defaultStorage() {
+  try {
+    return typeof localStorage !== "undefined" ? localStorage : null;
+  } catch {
+    return null;
+  }
+}
+
+export function createDataLayer(config, { fetchImpl, storage } = {}) {
+  const mode = modeOf(config);
+  const doFetch = fetchImpl || ((...args) => fetch(...args));
+  const store = storage === undefined ? defaultStorage() : storage;
+  const base = mode === "real" ? String(config.url).trim().replace(/\/+$/, "") : "";
+  const anonKey = mode === "real" ? String(config.anonKey).trim() : "";
+
+  let session = null;
+  try {
+    session = store ? JSON.parse(store.getItem(SESSION_KEY)) : null;
+  } catch {
+    session = null;
+  }
+  if (session && session.expires_at && session.expires_at * 1000 < Date.now()) session = null;
+
+  const persistSession = () => {
+    if (!store) return;
+    if (session) store.setItem(SESSION_KEY, JSON.stringify(session));
+    else store.removeItem(SESSION_KEY);
+  };
+
+  async function request(path, { method = "GET", body, token, prefer } = {}) {
+    const headers = {
+      apikey: anonKey,
+      Authorization: `Bearer ${token || anonKey}`,
+      "Content-Type": "application/json",
+    };
+    if (prefer) headers.Prefer = prefer;
+    let res;
+    try {
+      res = await doFetch(`${base}${path}`, {
+        method,
+        headers,
+        body: body === undefined ? undefined : JSON.stringify(body),
+      });
+    } catch (err) {
+      throw new Error(friendlyAuthError(err?.message || "network"));
+    }
+    const text = await res.text();
+    let data = null;
+    try { data = text ? JSON.parse(text) : null; } catch { data = text; }
+    if (!res.ok) {
+      const msg = data?.msg || data?.message || data?.error_description || data?.error || `HTTP ${res.status}`;
+      const err = new Error(friendlyAuthError(msg));
+      err.status = res.status;
+      err.raw = msg;
+      throw err;
+    }
+    return data;
+  }
+
+  const authToken = () => session?.access_token;
+  const rest = (path, opts = {}) => request(`/rest/v1${path}`, { token: authToken(), ...opts });
+  // Public reads always use the anon key, even if a manager is logged in,
+  // so they exercise exactly the customer-facing RLS policies.
+  const publicRest = (path, opts = {}) => request(`/rest/v1${path}`, { token: anonKey, ...opts });
+
+  function adoptSession(data) {
+    if (data && data.access_token) {
+      session = {
+        access_token: data.access_token,
+        refresh_token: data.refresh_token,
+        expires_at: data.expires_at,
+        user: data.user ? { id: data.user.id, email: data.user.email } : null,
+      };
+      persistSession();
+    }
+    return session;
+  }
+
+  return {
+    mode,
+    isReal: mode === "real",
+    getSession: () => session,
+    canAccessAdmin: () => canAccessAdmin(mode, session),
+
+    async signUp(email, password) {
+      const data = await request("/auth/v1/signup", { method: "POST", body: { email, password } });
+      // With email confirmation ON, Supabase returns a user but no session.
+      adoptSession(data);
+      return { session, needsEmailConfirmation: !session };
+    },
+
+    async signIn(email, password) {
+      const data = await request("/auth/v1/token?grant_type=password", {
+        method: "POST",
+        body: { email, password },
+      });
+      adoptSession(data);
+      return session;
+    },
+
+    async signOut() {
+      try {
+        if (session) await request("/auth/v1/logout", { method: "POST", token: authToken() });
+      } catch { /* local sign-out still proceeds */ }
+      session = null;
+      persistSession();
+    },
+
+    /** The logged-in manager's own cafe (RLS returns only theirs), or null. */
+    async getMyCafe() {
+      const rows = await rest("/cafes?select=*&order=created_at.asc&limit=1");
+      return rows?.length ? mapCafeRow(rows[0]) : null;
+    },
+
+    async createCafe({ name, slug }) {
+      const rows = await rest("/cafes", {
+        method: "POST",
+        prefer: "return=representation",
+        body: { name, slug: normalizeSlug(slug), owner_id: session.user.id },
+      });
+      return mapCafeRow(rows[0]);
+    },
+
+    async saveCafe(cafe) {
+      const rows = await rest(`/cafes?id=eq.${cafe.id}`, {
+        method: "PATCH",
+        prefer: "return=representation",
+        body: cafeToRow(cafe),
+      });
+      return mapCafeRow(rows[0]);
+    },
+
+    async listCategories(cafeId) {
+      return rest(`/categories?cafe_id=eq.${cafeId}&select=id,name,sort_order&order=sort_order.asc,created_at.asc`);
+    },
+
+    async ensureCategory(cafeId, name, sortOrder = 0) {
+      const existing = await rest(
+        `/categories?cafe_id=eq.${cafeId}&name=eq.${encodeURIComponent(name)}&select=id,name,sort_order&limit=1`,
+      );
+      if (existing?.length) return existing[0];
+      const rows = await rest("/categories", {
+        method: "POST",
+        prefer: "return=representation",
+        body: { cafe_id: cafeId, name, sort_order: sortOrder },
+      });
+      return rows[0];
+    },
+
+    /** Owner view: includes private cost. RLS limits rows to own cafe. */
+    async listMyItems(cafeId) {
+      const [cats, rows] = await Promise.all([
+        this.listCategories(cafeId),
+        rest(`/menu_items?cafe_id=eq.${cafeId}&select=${OWNER_ITEM_COLUMNS}&order=sort_order.asc,created_at.asc`),
+      ]);
+      const catName = new Map(cats.map((c) => [c.id, c.name]));
+      return {
+        categories: cats.map((c) => c.name),
+        items: rows.map((r) => mapItemRow(r, catName.get(r.category_id) || "")),
+      };
+    },
+
+    async saveItem(item, cafeId) {
+      const cat = item.category ? await this.ensureCategory(cafeId, item.category) : null;
+      const row = itemToRow(item, cafeId, cat?.id || null);
+      const isUuid = /^[0-9a-f-]{36}$/i.test(item.id || "");
+      const rows = isUuid
+        ? await rest(`/menu_items?id=eq.${item.id}`, { method: "PATCH", prefer: "return=representation", body: row })
+        : await rest("/menu_items", { method: "POST", prefer: "return=representation", body: row });
+      return mapItemRow(rows[0], item.category);
+    },
+
+    async deleteItem(id) {
+      await rest(`/menu_items?id=eq.${id}`, { method: "DELETE" });
+    },
+
+    async listMyRequests(cafeId) {
+      const rows = await rest(
+        `/table_requests?cafe_id=eq.${cafeId}&select=id,table_number,type,total,items,status,created_at&order=created_at.desc&limit=50`,
+      );
+      return rows.map((r) => ({
+        id: r.id, table: r.table_number, type: r.type, total: Number(r.total) || 0,
+        items: r.items || [], status: r.status, at: r.created_at,
+      }));
+    },
+
+    async markRequestDone(id) {
+      await rest(`/table_requests?id=eq.${id}`, {
+        method: "PATCH", prefer: "return=minimal", body: { status: "done" },
+      });
+    },
+
+    /** Customer view: published cafe + menu via anon key. No login, no cost. */
+    async loadPublicMenu(slug) {
+      const cafes = await publicRest(
+        `/cafes?slug=eq.${encodeURIComponent(normalizeSlug(slug))}&is_published=eq.true&select=${PUBLIC_CAFE_COLUMNS}&limit=1`,
+      );
+      if (!cafes?.length) return null;
+      const cafe = mapCafeRow(cafes[0]);
+      const [cats, rows] = await Promise.all([
+        publicRest(`/categories?cafe_id=eq.${cafe.id}&select=id,name,sort_order&order=sort_order.asc,created_at.asc`),
+        publicRest(`/menu_items?cafe_id=eq.${cafe.id}&select=${PUBLIC_ITEM_COLUMNS}&order=sort_order.asc,created_at.asc`),
+      ]);
+      const catName = new Map(cats.map((c) => [c.id, c.name]));
+      return {
+        cafe,
+        categories: cats.map((c) => c.name),
+        items: rows.map((r) => mapItemRow(r, catName.get(r.category_id) || "")),
+      };
+    },
+
+    /** Customer creates a waiter/bill/order request (insert-only for anon). */
+    async createTableRequest({ cafeId, table, type, total = 0, items = [] }) {
+      await publicRest("/table_requests", {
+        method: "POST",
+        prefer: "return=minimal",
+        body: { cafe_id: cafeId, table_number: table, type, total, items, status: "new" },
+      });
+    },
+  };
+}
