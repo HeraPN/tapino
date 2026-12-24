@@ -2,16 +2,16 @@
 <html lang="fa" dir="rtl">
 <head>
   <meta charset="utf-8" />
-  <!-- Security headers (GitHub Pages cannot set real headers; meta equivalents) -->
+  <!-- CSP via meta for GitHub Pages; real HTTP headers: see docs/deploy.md -->
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' https://cdn.jsdelivr.net 'unsafe-inline'; font-src 'self' https://cdn.jsdelivr.net data:; img-src 'self' data:; connect-src 'self' https://*.supabase.co; object-src 'none'; base-uri 'self'; form-action 'self'" />
   <meta name="referrer" content="strict-origin-when-cross-origin" />
-  <meta http-equiv="X-Content-Type-Options" content="nosniff" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Tapino تاپینو — منوی هوشمند، فقط با یک تپ</title>
   <meta name="description" content="تاپینو جایگزین ساده‌تر QR کد منوی کافه و رستوران است: مشتری گوشی را به کارت NFC روی میز نزدیک می‌کند و منو باز می‌شود. رایگان و متن‌باز، مخصوص مدیران کافه و رستوران در ایران." />
   <meta property="og:title" content="Tapino تاپینو — منوی هوشمند، فقط با یک تپ" />
   <meta property="og:description" content="بدون QR، بدون نصب برنامه، قیمت همیشه به‌روز. منوی دیجیتال رایگان و متن‌باز برای کافه و رستوران." />
-  <meta property="og:image" content="assets/tapino-github-banner.svg" />
+  <!-- Absolute og:image; if you deploy on your own domain, change the base URL (docs/deploy.md) -->
+  <meta property="og:image" content="https://herapn.github.io/tapino/assets/tapino-github-banner.png" />
   <link rel="icon" href="assets/tapino-logo.svg" />
   <link rel="preconnect" href="https://cdn.jsdelivr.net" />
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/rastikerdar/vazirmatn@v33.003/Vazirmatn-font-face.css" />
@@ -25,7 +25,10 @@
       </span>
       <span class="brand-text">Tapino <small>تاپینو</small></span>
     </a>
-    <nav class="topnav" aria-label="ناوبری اصلی">
+    <button class="nav-toggle" id="nav-toggle" type="button" aria-expanded="false" aria-controls="topnav" aria-label="باز و بسته کردن منوی ناوبری">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+    </button>
+    <nav class="topnav" id="topnav" aria-label="ناوبری اصلی">
       <a href="#/menu">منوی مشتری</a>
       <a href="#/admin">پنل مدیر</a>
       <a href="#/designer">طراح کارت</a>
