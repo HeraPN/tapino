@@ -54,10 +54,10 @@ test("sanitizeTableRequest validates and strips unexpected input", () => {
     items: [{ id: "latte", qty: 500, addons: ["x".repeat(200)] }, { id: `a";drop`, qty: 1 }],
   });
   assert.equal(ok.table_number, 5);
-  assert.equal(ok.total, 100_000_000);
+  assert.equal(ok.total, 0); // client total is never trusted; DB trigger recomputes
   assert.equal(ok.items.length, 1);
   assert.equal(ok.items[0].qty, 99);
-  assert.equal(ok.items[0].addons[0].length, 64);
+  assert.equal(ok.items[0].addons[0].id.length, 64);
   assert.equal(ok.status, "new");
   assert.throws(() => sanitizeTableRequest({ cafeId: "not-uuid", table: 1, type: "order" }));
   assert.throws(() => sanitizeTableRequest({ cafeId, table: 0, type: "order" }));
@@ -89,7 +89,7 @@ test("index.html ships CSP and loads the classic bundle (no inline script)", () 
   assert.match(html, /script-src 'self'/);
   assert.match(html, /object-src 'none'/);
   assert.match(html, /name="referrer"/);
-  assert.match(html, /X-Content-Type-Options/);
+  assert.ok(!/http-equiv="X-Content-Type-Options"/.test(html), "useless meta removed; real header documented in docs/deploy.md");
   assert.match(html, /src="js\/bundle\.js"/);
   assert.ok(!/onclick=/.test(html));
   const bundle = read("js/bundle.js");
