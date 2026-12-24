@@ -167,3 +167,15 @@ details.faq summary{cursor:pointer;font-weight:800}
 .mode-banner.real{background:rgba(62,207,142,.10);border-color:rgba(62,207,142,.4)}
 .mode-banner a{color:var(--gold2);font-weight:800;text-decoration:underline}
 @media(max-width:1160px){.mode-banner{margin-inline:18px}}
+
+/* v3: one-click hero, mascot, quickstart */
+.btn-hero{padding:16px 30px;font-size:1.12rem;min-height:56px}
+.hero-cta-big{margin-top:30px}
+.mascot-row{display:flex;justify-content:center;margin:18px 0 4px}
+.mascot{width:min(560px,100%);height:auto;border-radius:24px;border:1px solid var(--line);box-shadow:var(--shadow)}
+.quickstart{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;max-width:860px;margin:20px auto 6px}
+.quick-step{display:flex;align-items:center;gap:10px;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px 16px;font-weight:800;text-align:right;transition:.18s}
+.quick-step:hover{border-color:var(--gold);transform:translateY(-2px)}
+.quick-step b{flex:none;width:36px;height:36px;border-radius:50%;display:grid;place-items:center;background:linear-gradient(135deg,var(--gold2),var(--gold));color:#1a1200;font-size:1.05rem}
+@media(max-width:700px){.quickstart{grid-template-columns:1fr}.btn-hero{width:100%}}
+:focus-visible{outline:3px solid rgba(245,166,35,.7);outline-offset:2px}
