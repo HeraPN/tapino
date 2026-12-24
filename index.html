@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Tapino تاپینو — منوی هوشمند، فقط با یک تپ</title>
+  <meta name="description" content="تاپینو جایگزین ساده‌تر QR کد منوی کافه و رستوران است: مشتری گوشی را به کارت NFC روی میز نزدیک می‌کند و منو باز می‌شود. رایگان و متن‌باز، مخصوص مدیران کافه و رستوران در ایران." />
+  <meta property="og:title" content="Tapino تاپینو — منوی هوشمند، فقط با یک تپ" />
+  <meta property="og:description" content="بدون QR، بدون نصب برنامه، قیمت همیشه به‌روز. منوی دیجیتال رایگان و متن‌باز برای کافه و رستوران." />
+  <meta property="og:image" content="assets/tapino-github-banner.svg" />
+  <link rel="icon" href="assets/tapino-logo.svg" />
+  <link rel="preconnect" href="https://cdn.jsdelivr.net" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/rastikerdar/vazirmatn@v33.003/Vazirmatn-font-face.css" />
+  <link rel="stylesheet" href="css/style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="#/">
+      <span class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 64 64"><path d="M10 38a22 16 0 0 1 44 0Z" fill="currentColor"/><rect x="6" y="42" width="52" height="5" rx="2.5" fill="currentColor"/><circle cx="32" cy="18" r="4" fill="currentColor"/><path d="M24 34a11 11 0 0 1 16 0M28 38a5.5 5.5 0 0 1 8 0" stroke="#111" stroke-width="3" fill="none" stroke-linecap="round"/></svg>
+      </span>
+      <span class="brand-text">Tapino <small>تاپینو</small></span>
+    </a>
+    <nav class="topnav" aria-label="ناوبری اصلی">
+      <a href="#/menu">منوی مشتری</a>
+      <a href="#/admin">پنل مدیر</a>
+      <a href="#/designer">طراح کارت</a>
+      <a href="#/guide">راهنمای NFC</a>
+    </nav>
+    <a class="btn btn-gold btn-sm" href="#/menu?table=5">دموی زنده</a>
+  </header>
+
+  <main id="app" tabindex="-1"></main>
+
+  <footer class="footer">
+    <div>
+      <strong>Tapino تاپینو</strong>
+      <p>منوی هوشمند، فقط با یک تپ. رایگان و متن‌باز با مجوز MIT؛ داده منو متعلق به مدیر کسب‌وکار است.</p>
+    </div>
+    <nav>
+      <a href="#/menu">منوی مشتری</a>
+      <a href="#/admin">پنل مدیر</a>
+      <a href="#/designer">طراح کارت</a>
+      <a href="#/guide">راهنمای NFC و چاپ</a>
+    </nav>
+  </footer>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
