@@ -87,7 +87,7 @@ git clone https://github.com/HeraPN/tapino.git
 cd tapino
 npm start        # سرور محلی روی http://localhost:5173
 npm test         # تست‌ها (Node.js نسخه ۱۸ یا بالاتر)
-node scripts/build-bundle.mjs   # بعد از ویرایش js/*.js، باندل مرورگر را بازسازی کن
+npm run build   # بعد از ویرایش js/*.js، باندل مرورگر را بازسازی کن
 ```
 
 </details>
@@ -127,15 +127,23 @@ tapino/
 │   ├── config.example.js   # قالب تنظیمات بدون هیچ کلید واقعی
 │   └── data.js             # داده نمونه کافه
 ├── supabase/
-│   └── schema.sql      # جدول‌ها و قانون‌های Row Level Security
-├── tests/              # تست‌های منطق هسته با Node
+│   └── schema.sql      # جدول‌ها (از جمله افزودنی‌ها) و قانون‌های Row Level Security
+├── scripts/
+│   ├── build-bundle.mjs  # ساخت js/bundle.js از ماژول‌ها (فقط توسعه‌دهنده)
+│   ├── serve.mjs         # سرور استاتیک محلی با Node داخلی (npm start)
+│   └── make-mascot.py    # ساخت GIF آدمک تبلیغاتی
+├── .github/
+│   ├── workflows/ci.yml  # تست و بررسی باندل روی هر push و PR
+│   └── ISSUE_TEMPLATE/   # قالب‌های گزارش باگ و پیشنهاد
+├── tests/              # تست‌های منطق، امنیت و لایه داده با Node
 ├── docs/
 │   ├── research.md     # پژوهش بازار ایران و تصمیم‌های محصول
 │   ├── nfc-guide.md    # راهنمای ثبت NFC، چاپ و امنیت
 │   ├── supabase-setup.md # راه‌اندازی نسخه واقعی: لاگین مدیر و دیتابیس خصوصی
 │   ├── prompt-v3.md    # پرامپت کامل نسخه سوم: تجربه کاربری، امنیت و آدمک تبلیغاتی
+│   ├── deploy.md       # دیپلوی، og:image و هدرهای امنیتی HTTP واقعی
 │   └── launch-kit.md   # متن‌های تبلیغاتی و فروش
-└── assets/             # بنر، لوگو و آدمک تبلیغاتی تاپینو (SVG متحرک + GIF)
+└── assets/             # بنر (SVG/PNG/WebP)، لوگو و آدمک تبلیغاتی (tapino-mascot.svg + tapino-mascot.gif)
 ```
 
 ## فناوری
