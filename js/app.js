@@ -1,11 +1,12 @@
 import { faNum, formatPrice, bulkPriceChange, cartTotals, splitBill, filterItems, menuEngineering, isOpenNow, shortCode, validateItem, escapeHtml, sanitizeItems, clampNumber } from "./core.js";
-import { SAMPLE_CAFE, SAMPLE_ITEMS, CATEGORIES, ADDONS } from "./data.js";
+import { SAMPLE_CAFE, SAMPLE_ITEMS, CATEGORIES, SAMPLE_ADDONS, addonsFor } from "./data.js";
 import { SUPABASE_CONFIG } from "./config.js";
 import { createDataLayer, parseCafeSlug, normalizeSlug, isValidSlug, customerMenuUrl } from "./supabase-client.js";
 
 const db = createDataLayer(SUPABASE_CONFIG);
 const IS_REAL = db.isReal;
 let adminCafeLoaded = false;
+let adminCafeId = null; // cafe the admin state belongs to; public menu never fills it
 let publicCafeId = null;
 
 const $ = (s, r = document) => r.querySelector(s);
@@ -36,6 +37,7 @@ function seed() {
     cafe: structuredClone(SAMPLE_CAFE),
     categories: CATEGORIES.slice(1),
     items: structuredClone(SAMPLE_ITEMS),
+    addons: structuredClone(SAMPLE_ADDONS),
     cart: [],
     requests: [],
     table: 5,
@@ -46,6 +48,7 @@ function seed() {
 let state;
 try { state = JSON.parse(localStorage.getItem(KEY)) || seed(); } catch { state = seed(); }
 if (!Array.isArray(state.categories) || !state.categories.length) state.categories = CATEGORIES.slice(1);
+if (!Array.isArray(state.addons)) state.addons = structuredClone(SAMPLE_ADDONS);
 const save = () => { if (!IS_REAL) localStorage.setItem(KEY, JSON.stringify(state)); };
 
 function modeBanner() {
@@ -74,20 +77,74 @@ function toast(msg) {
   toastTimer = setTimeout(() => el.classList.remove("show"), 3200);
 }
 
+/* Accessible confirm modal for destructive admin actions. Returns a Promise<boolean>. */
+function confirmAction({ title, body, confirmLabel = "بله، انجام بده" }) {
+  return new Promise((resolve) => {
+    let box = $("#confirm-modal");
+    if (!box) {
+      box = document.createElement("div");
+      box.id = "confirm-modal";
+      box.className = "modal";
+      document.body.appendChild(box);
+    }
+    box.innerHTML = `<div class="modal-panel" role="alertdialog" aria-modal="true" aria-labelledby="confirm-title" aria-describedby="confirm-body">
+      <h2 id="confirm-title">${esc(title)}</h2>
+      <p class="muted" id="confirm-body">${esc(body)}</p>
+      <div class="toolbar" style="justify-content:flex-end;margin-top:18px">
+        <button class="btn btn-ghost" id="confirm-cancel" type="button">انصراف</button>
+        <button class="btn btn-gold" id="confirm-ok" type="button">${esc(confirmLabel)}</button>
+      </div></div>`;
+    box.classList.add("open");
+    const done = (v) => { box.classList.remove("open"); document.removeEventListener("keydown", onKey); resolve(v); };
+    const onKey = (e) => { if (e.key === "Escape") done(false); };
+    document.addEventListener("keydown", onKey);
+    box.onclick = (e) => { if (e.target === box) done(false); };
+    $("#confirm-cancel", box).onclick = () => done(false);
+    $("#confirm-ok", box).onclick = () => done(true);
+    $("#confirm-cancel", box).focus();
+  });
+}
+
 /* ---------- landing ---------- */
 function landingView() {
   return `
   <section class="hero wrap">
-    <span class="tag">رایگان و متن‌باز • مخصوص کافه و رستوران ایران</span>
-    <h1>منوی هوشمند،<br/>فقط با <span class="gold">یک تپ</span></h1>
-    <p class="lead">مشتری گوشی را به کارت روی میز نزدیک می‌کند و منو همان لحظه باز می‌شود. بدون اسکن QR، بدون نصب برنامه، بدون ثبت‌نام. مدیر هم قیمت و موجودی را هر لحظه عوض می‌کند، بدون چاپ دوباره کارت.</p>
-    <div class="hero-cta hero-cta-big">
-      <a class="btn btn-gold btn-hero" href="#/admin">🔐 ورود مدیر / پنل مدیر</a>
-      <a class="btn btn-hero" href="#/menu?table=5">👀 مشاهده منوی نمونه</a>
+    <div class="hero-grid">
+      <div class="hero-copy">
+        <span class="tag">رایگان و متن‌باز • مخصوص کافه، رستوران و هر مرکزی در ایران</span>
+        <h1>منوی هوشمند،<br/>فقط با <span class="gold">یک تپ.</span></h1>
+        <p class="lead">مشتری گوشی را به کارت روی میز نزدیک می‌کند و منو همان لحظه باز می‌شود. بدون اسکن QR، بدون نصب برنامه، بدون ثبت‌نام. مدیر هم قیمت و موجودی را هر لحظه عوض می‌کند، بدون چاپ دوباره کارت.</p>
+        <div class="hero-cta hero-cta-big">
+          <a class="btn btn-gold btn-hero" href="#/admin">🔐 ورود مدیر / پنل مدیر</a>
+          <a class="btn btn-glass btn-hero" href="#/menu?table=5">👀 مشاهده منوی نمونه</a>
+        </div>
+        <ul class="trust-tags" aria-label="مزیت‌های کلیدی">
+          <li>رایگان و متن‌باز</li>
+          <li>بدون نیاز به اپلیکیشن</li>
+          <li>آماده برای NFC و QR</li>
+          <li>داده منو مال خودت است</li>
+        </ul>
+      </div>
+      <div class="hero-preview" aria-hidden="true">
+        <div class="phone-mock">
+          <div class="phone-notch"></div>
+          <p class="phone-cafe">کافه تاپینو</p>
+          <p class="phone-sub">میز ۵ • منوی امروز</p>
+          <div class="phone-item"><span>لاته</span><b>۱۴۵٬۰۰۰ تومان</b></div>
+          <div class="phone-item"><span>صبحانه ایرانی</span><b>۳۲۰٬۰۰۰ تومان</b></div>
+          <div class="phone-item"><span>کیک شکلاتی</span><b>۱۷۵٬۰۰۰ تومان</b></div>
+          <div class="phone-cta">لیست انتخاب</div>
+        </div>
+        <div class="mini-card">
+          <span class="mini-card-icon">${icon("tap")}</span>
+          <b>گوشی را اینجا نزدیک کن</b>
+          <small>منوی هوشمند، فقط با یک تپ</small>
+          <small dir="ltr">tapino.ir/cafe/5</small>
+        </div>
+      </div>
     </div>
-    <p class="muted">بدون نصب برنامه و بدون Node؛ همین حالا با یک کلیک وارد پنل شو یا منوی مشتری را ببین.</p>
     <div class="mascot-row">
-      <img class="mascot" src="assets/tapino-mascot.svg" alt="آدمک تاپینو می‌گوید: منو می‌خوای برای کافه‌ت؟ بدون هیچ هزینه‌ای بسپارش به ما!" width="560" height="360" loading="lazy" />
+      <img class="mascot" src="assets/tapino-mascot.svg" alt="آدمک تاپینو می‌گوید: منو می‌خوای برای کسب‌وکارت؟ کافه، رستوران یا هر مرکزی، بدون هیچ هزینه‌ای بسپارش به ما!" width="560" height="360" loading="lazy" />
     </div>
     <div class="quickstart" aria-label="شروع سریع در سه قدم">
       <a class="quick-step" href="#/admin"><b>۱</b><span>وارد پنل مدیر شو</span></a>
@@ -114,6 +171,41 @@ function landingView() {
       <div class="card"><div class="step-num">۱</div><h3>منو را بساز</h3><p class="muted">از منوی نمونه آماده شروع کن، قیمت‌ها را با تومان وارد کن و هر وقت تورم آمد، قیمت همه آیتم‌ها را گروهی و با یک کلیک به‌روز کن.</p></div>
       <div class="card"><div class="step-num">۲</div><h3>کارت میز را طراحی کن</h3><p class="muted">قالب، رنگ و نام برندت را انتخاب کن، برای همه میزها یکجا خروجی چاپ بگیر و لینک منو را روی کارت NFC ثبت کن.</p></div>
       <div class="card"><div class="step-num">۳</div><h3>مشتری تپ می‌کند</h3><p class="muted">گوشی نزدیک کارت می‌شود و منو باز است. گوشی بدون NFC هم با لینک کوتاه و کد میز روی همان کارت به منو می‌رسد.</p></div>
+    </div>
+  </section>
+
+  <section class="section wrap">
+    <h2>چرا مدیرها تاپینو را انتخاب می‌کنند؟</h2>
+    <p class="lead">چهار دلیلی که از روز اول روی میز کافه‌ات حس می‌شود.</p>
+    <div class="grid grid-4">
+      <div class="card benefit"><div class="icon">${icon("bolt")}</div><h3>شروع در چند دقیقه</h3><p class="muted">بدون نصب و بدون دانش فنی؛ منوی نمونه آماده است.</p></div>
+      <div class="card benefit"><div class="icon">${icon("tap")}</div><h3>تجربه بدون اصطکاک</h3><p class="muted">یک تپ، بدون دوربین، بدون ثبت‌نام مشتری.</p></div>
+      <div class="card benefit"><div class="icon">${icon("shield")}</div><h3>داده خصوصی مدیر</h3><p class="muted">هزینه‌ها و درخواست‌ها فقط برای چشم مدیر است.</p></div>
+      <div class="card benefit"><div class="icon">${icon("heart")}</div><h3>برای همه مشتری‌ها</h3><p class="muted">متن بزرگ و دکمه درشت، حتی برای مشتری مسن.</p></div>
+    </div>
+  </section>
+
+  <section class="section wrap feature-rows">
+    <div class="feature-row">
+      <div><span class="tag">منوی مشتری</span><h2>منویی که در چند ثانیه خوانده می‌شود</h2>
+      <p class="muted">جست‌وجو، دسته‌بندی، قیمت شفاف با حق سرویس و مالیات، افزودنی اختیاری و تقسیم صورت‌حساب؛ همه روی گوشی مشتری و بدون نصب برنامه.</p>
+      <div class="pill-row" style="justify-content:flex-start"><span class="pill">قیمت نهایی شفاف</span><span class="pill">صدا زدن گارسون</span><span class="pill">حالت متن بزرگ</span></div>
+      <div class="hero-cta" style="justify-content:flex-start"><a class="btn btn-gold" href="#/menu?table=5">دیدن منوی نمونه</a></div></div>
+      <div class="feature-visual">${icon("cup")}<b>منوی مشتری</b><small>سریع، خوانا، بدون ثبت‌نام</small></div>
+    </div>
+    <div class="feature-row reverse">
+      <div><span class="tag">پنل مدیر و مهندسی منو</span><h2>قیمت و سود، زیر دست خودت</h2>
+      <p class="muted">تغییر گروهی قیمت با تورم، «تمام شد» با یک کلیک و مهندسی منو برای شناختن ستاره‌ها و آیتم‌های ضعیف؛ در دیتابیس خصوصی خودت.</p>
+      <div class="pill-row" style="justify-content:flex-start"><span class="pill">تغییر گروهی قیمت</span><span class="pill">حاشیه سود خصوصی</span><span class="pill">درخواست‌های میز</span></div>
+      <div class="hero-cta" style="justify-content:flex-start"><a class="btn btn-gold" href="#/admin">ورود به پنل مدیر</a></div></div>
+      <div class="feature-visual">${icon("chart")}<b>پنل مدیر</b><small>خصوصی، ساده، فارسی</small></div>
+    </div>
+    <div class="feature-row">
+      <div><span class="tag">طراح کارت میز NFC</span><h2>کارتی که بخشی از دکور کافه است</h2>
+      <p class="muted">قالب هماهنگ با برند، خروجی چاپ دسته‌ای برای همه میزها و کد بررسی ضد کارت جعلی؛ لینک کوتاه پشتیبان برای گوشی بدون NFC.</p>
+      <div class="pill-row" style="justify-content:flex-start"><span class="pill">قالب‌های آماده</span><span class="pill">چاپ دسته‌ای</span><span class="pill">ضد کارت جعلی</span></div>
+      <div class="hero-cta" style="justify-content:flex-start"><a class="btn btn-gold" href="#/designer">طراحی کارت میز</a></div></div>
+      <div class="feature-visual">${icon("card")}<b>کارت میز</b><small>شیک، مقاوم، قابل چاپ</small></div>
     </div>
   </section>
 
@@ -149,7 +241,11 @@ function landingView() {
     <details class="faq"><summary>اگر گوشی مشتری NFC نداشته باشد چه؟</summary><p class="muted">روی همان کارت، لینک کوتاه و کد میز چاپ شده است. مشتری در چند ثانیه با مرورگر به منو می‌رسد.</p></details>
     <details class="faq"><summary>قیمت‌ها را عوض کنم، کارت دوباره چاپ می‌شود؟</summary><p class="muted">نه. کارت فقط لینک منو را نگه می‌دارد؛ منو هر لحظه از پنل مدیر به‌روز می‌شود.</p></details>
     <details class="faq"><summary>داده منو دست کیست؟</summary><p class="muted">دست خودت. هر وقت خواستی خروجی کامل JSON بگیر و به هر سیستمی منتقل کن.</p></details>
-    <div class="hero-cta"><a class="btn btn-gold" href="#/menu?table=5">همین حالا دمو را ببین</a><a class="btn" href="#/guide">راهنمای NFC و چاپ</a></div>
+    <div class="final-cta">
+      <h2>منوی کسب‌وکارت را همین امروز هوشمند کن</h2>
+      <p class="muted">رایگان شروع کن، بدون نصب و بدون اشتراک؛ هر وقت آماده بودی کارت NFC را روی میز بگذار.</p>
+      <div class="hero-cta"><a class="btn btn-gold btn-hero" href="#/admin">شروع رایگان با پنل مدیر</a><a class="btn btn-glass" href="#/guide">راهنمای NFC و چاپ</a></div>
+    </div>
   </section>`;
 }
 
@@ -269,7 +365,7 @@ function openDetail(id) {
     ${item.allergens?.length ? `<p class="muted">حساسیت‌زا: ${esc(item.allergens.join("، "))}</p>` : ""}
     <p class="muted">زمان آماده‌سازی حدود ${faNum(item.prepMin)} دقیقه${item.kcal ? ` • ${faNum(item.kcal)} کالری` : ""}</p>
     <h3>افزودنی اختیاری</h3>
-    ${ADDONS.map((a) => `<label class="checkrow"><input type="checkbox" class="addon" value="${a.id}"/> ${esc(a.name)} <span class="muted">+${formatPrice(a.price)}</span></label>`).join("")}
+    ${addonsFor(state.addons, item, state.cafe.slug).map((a) => `<label class="checkrow"><input type="checkbox" class="addon" value="${esc(a.id)}"/> ${esc(a.name)} <span class="muted">+${formatPrice(a.price)}</span></label>`).join("") || '<p class="muted">افزودنی‌ای برای این آیتم تعریف نشده است.</p>'}
     <div class="toolbar" style="justify-content:space-between;margin-top:14px">
       <span class="price">${formatPrice(item.price)}</span>
       <span class="qty"><button id="d-dec">−</button><b id="d-qty">۱</b><button id="d-inc">+</button></span>
@@ -282,7 +378,7 @@ function openDetail(id) {
   $("#d-dec", panel).onclick = () => { qty = Math.max(1, qty - 1); q.textContent = faNum(qty); };
   $("#d-close", panel).onclick = () => $("#item-modal").classList.remove("open");
   $("#d-add", panel).onclick = () => {
-    const addons = $$(".addon:checked", panel).map((c) => ADDONS.find((a) => a.id === c.value));
+    const addons = $$(".addon:checked", panel).map((c) => state.addons.find((a) => a.id === c.value)).filter(Boolean);
     addToCart(id, qty, addons);
     $("#item-modal").classList.remove("open");
     renderItems(); renderCartBar();
@@ -318,7 +414,11 @@ function openCart() {
     <button class="btn btn-gold btn-block" id="submit-order" style="margin-top:12px" ${state.cart.length ? "" : "disabled"}>ثبت درخواست سفارش برای میز ${faNum(state.table)}</button>
     <p class="muted">پرداخت با کارت‌خوان سر میز انجام می‌شود؛ مبلغ نهایی همین عددی است که می‌بینی.</p>
     <button class="btn btn-ghost btn-block" id="cart-close">بستن</button>`;
-  const updSplit = () => { $("#split-out", panel).textContent = `سهم هر نفر حدود ${formatPrice(splitBill(t.total, Number($("#split-n", panel).value)))}`; };
+  const updSplit = () => {
+    const sp = splitBill(t.total, Number($("#split-n", panel).value));
+    $("#split-out", panel).textContent = `سهم هر نفر ${formatPrice(sp.perPerson)}` +
+      (sp.difference ? ` (به‌خاطر گرد کردن به هزار تومان، مجموع ${formatPrice(sp.difference)} بیشتر می‌شود)` : "");
+  };
   $("#split-n", panel).oninput = updSplit; updSplit();
   $$("[data-remove]", panel).forEach((b) => b.onclick = () => {
     state.cart = state.cart.filter((l) => l.key !== b.dataset.remove); save();
@@ -366,8 +466,8 @@ function bindMenu() {
     try { if (navigator.share) await navigator.share({ title: state.cafe.name, url }); else { await navigator.clipboard.writeText(url); toast("لینک منو کپی شد"); } }
     catch { /* user cancelled */ }
   };
-  $("#large-btn").onclick = () => document.body.classList.toggle("large-text");
-  $("#theme-btn").onclick = () => document.body.classList.toggle("light");
+  $("#large-btn").onclick = () => document.documentElement.classList.toggle("large-text");
+  $("#theme-btn").onclick = () => document.documentElement.classList.toggle("light");
   $("#cart-drawer").onclick = (e) => { if (e.target.id === "cart-drawer") e.target.classList.remove("open"); };
   $("#item-modal").onclick = (e) => { if (e.target.id === "item-modal") e.target.classList.remove("open"); };
 }
@@ -485,11 +585,14 @@ function bindAdmin() {
     toast(c.checked ? `«${item.name}» موجود شد` : `«${item.name}» تمام‌شده علامت خورد`);
   });
   $$("[data-del]").forEach((b) => b.onclick = async () => {
+    const item = state.items.find((i) => i.id === b.dataset.del);
+    if (!await confirmAction({ title: "حذف آیتم از منو؟", body: `«${item?.name || "این آیتم"}» برای همیشه از منو حذف می‌شود.`, confirmLabel: "حذف کن" })) return;
     try { if (IS_REAL) await db.deleteItem(b.dataset.del); }
     catch (err) { toast(err.message); return; }
     state.items = state.items.filter((i) => i.id !== b.dataset.del); save(); route();
   });
   $("#bulk-apply").onclick = async () => {
+    if (!await confirmAction({ title: "قیمت همه آیتم‌ها عوض شود؟", body: "تغییر گروهی قیمت روی منوی مشتری اعمال می‌شود و برگشت خودکار ندارد؛ قبلش خروجی JSON بگیر.", confirmLabel: "اعمال کن" })) return;
     state.items = bulkPriceChange(state.items, {
       mode: $("#bulk-mode").value,
       value: Number($("#bulk-value").value) || 0,
@@ -509,8 +612,11 @@ function bindAdmin() {
       desc: f.get("desc") || "", price: Number(f.get("price")), cost: Number(f.get("cost")) || 0,
       popularity: 50, available: true, tags: ["جدید"], ingredients: [], allergens: [], prepMin: 5, kcal: 0, hue: 35, icon: "plate",
     };
-    const errors = validateItem(item);
+    const problems = validateItem(item);
+    const errors = problems.filter((m) => !m.startsWith("هشدار:"));
+    const warnings = problems.filter((m) => m.startsWith("هشدار:"));
     if (errors.length) { toast(errors[0]); return; }
+    if (warnings.length) toast(warnings[0]);
     state.items.unshift(item); save();
     try { await persistItem(item); } catch (err) { toast(err.message); return; }
     toast("آیتم جدید به منو اضافه شد"); route();
@@ -527,6 +633,7 @@ function bindAdmin() {
       // Imported JSON is untrusted: sanitize types, lengths and ids (XSS guard).
       const items = sanitizeItems(data.items);
       if (!items.length) { toast("در فایل آیتم معتبری پیدا نشد"); return; }
+      if (!await confirmAction({ title: "منوی فعلی با فایل جایگزین شود؟", body: `${faNum(items.length)} آیتم از فایل وارد می‌شود و منوی فعلی بازنویسی می‌شود.`, confirmLabel: "جایگزین کن" })) return;
       state.items = items;
       state.categories = [...new Set(items.map((i) => i.category))];
       if (data.cafe && typeof data.cafe === "object") {
@@ -538,7 +645,10 @@ function bindAdmin() {
       save(); toast("منو وارد شد"); route();
     } catch { toast("فایل معتبر نیست"); }
   };
-  $("#reset-btn").onclick = () => { state = seed(); save(); toast("دمو بازنشانی شد"); route(); };
+  $("#reset-btn").onclick = async () => {
+    if (!await confirmAction({ title: "دمو بازنشانی شود؟", body: "همه تغییرهای دمو روی این دستگاه پاک و داده نمونه برمی‌گردد.", confirmLabel: "بازنشانی کن" })) return;
+    state = seed(); save(); toast("دمو بازنشانی شد"); route();
+  };
   $("#cafe-save").onclick = async () => {
     state.cafe.name = $("#cafe-name").value.trim() || state.cafe.name;
     state.cafe.wifi = $("#cafe-wifi").value.trim();
@@ -547,7 +657,7 @@ function bindAdmin() {
     catch (err) { toast(err.message); }
   };
   if (IS_REAL) {
-    $("#logout-btn").onclick = async () => { await db.signOut(); adminCafeLoaded = false; location.hash = "#/login"; route(); };
+    $("#logout-btn").onclick = async () => { await db.signOut(); adminCafeLoaded = false; adminCafeId = null; location.hash = "#/login"; route(); };
     $("#copy-link-btn").onclick = async () => {
       try { await navigator.clipboard.writeText($("#customer-link").value); toast("لینک منوی مشتری کپی شد"); }
       catch { $("#customer-link").select(); toast("لینک را دستی کپی کن"); }
@@ -814,8 +924,9 @@ function bindCreateCafe() {
     btn.disabled = true;
     try {
       state.cafe = await db.createCafe({ name: f.get("name").trim(), slug });
-      state.items = []; state.categories = []; state.requests = [];
+      state.items = []; state.categories = []; state.requests = []; state.addons = [];
       adminCafeLoaded = true;
+      adminCafeId = state.cafe.id;
       toast("کافه‌ات ساخته شد");
       route();
     } catch (err) {
@@ -852,8 +963,12 @@ async function route() {
         state.cafe = data.cafe;
         state.categories = data.categories;
         state.items = data.items;
+        state.addons = data.addons || [];
         state.cart = [];
         publicCafeId = data.cafe.id;
+        // Public menu state must never leak into the admin panel.
+        adminCafeLoaded = false;
+        adminCafeId = null;
       } else {
         publicCafeId = null;
       }
@@ -868,7 +983,7 @@ async function route() {
         render(loginView(), bindLogin);
         return;
       }
-      if (IS_REAL && !adminCafeLoaded) {
+      if (IS_REAL && (!adminCafeLoaded || state.cafe.id !== adminCafeId)) {
         render(`<section class="wrap section"><p class="muted">در حال بارگذاری کافه تو…</p></section>`);
         const cafe = await db.getMyCafe();
         if (!cafe) { render(createCafeView(), bindCreateCafe); return; }
@@ -876,8 +991,12 @@ async function route() {
         const data = await db.listMyItems(cafe.id);
         state.categories = data.categories;
         state.items = data.items;
+        state.addons = await db.listAddons(cafe.id);
         state.requests = await db.listMyRequests(cafe.id);
+        state.cart = [];
+        publicCafeId = null;
         adminCafeLoaded = true;
+        adminCafeId = cafe.id;
       }
       render(adminView(), bindAdmin);
     } else if (path === "/designer") { render(designerView(), bindDesigner); }
@@ -888,5 +1007,21 @@ async function route() {
       () => { const b = $("#retry-btn"); if (b) b.onclick = () => location.reload(); });
   }
 }
+/* Mobile hamburger nav: aria-expanded, Escape to close, close on navigation. */
+(function bindMobileNav() {
+  const btn = $("#nav-toggle");
+  const nav = $("#topnav");
+  if (!btn || !nav) return;
+  const setOpen = (open) => {
+    btn.setAttribute("aria-expanded", String(open));
+    nav.classList.toggle("open", open);
+  };
+  btn.onclick = () => setOpen(btn.getAttribute("aria-expanded") !== "true");
+  nav.addEventListener("click", (e) => { if (e.target.closest("a")) setOpen(false); });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && nav.classList.contains("open")) { setOpen(false); btn.focus(); }
+  });
+})();
+
 window.addEventListener("hashchange", route);
 route();
