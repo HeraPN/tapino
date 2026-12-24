@@ -48,9 +48,11 @@ test("cartTotals includes addons, service and tax", () => {
   assert.equal(t.count, 3);
 });
 
-test("splitBill rounds up per person", () => {
-  assert.equal(splitBill(100000, 3), 34000);
-  assert.equal(splitBill(100000, 0), 100000);
+test("splitBill rounds up per person and reports exact difference", () => {
+  assert.deepEqual(splitBill(100000, 3),
+    { perPerson: 34000, people: 3, totalCollected: 102000, difference: 2000 });
+  assert.equal(splitBill(100000, 0).perPerson, 100000);
+  assert.equal(splitBill(100000, 2).difference, 0);
 });
 
 test("filterItems searches Persian text and filters tags/availability", () => {
