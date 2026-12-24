@@ -1,4 +1,4 @@
-import { faNum, formatPrice, bulkPriceChange, cartTotals, splitBill, filterItems, menuEngineering, isOpenNow, shortCode, validateItem } from "./core.js";
+import { faNum, formatPrice, bulkPriceChange, cartTotals, splitBill, filterItems, menuEngineering, isOpenNow, shortCode, validateItem, escapeHtml, sanitizeItems, clampNumber } from "./core.js";
 import { SAMPLE_CAFE, SAMPLE_ITEMS, CATEGORIES, ADDONS } from "./data.js";
 import { SUPABASE_CONFIG } from "./config.js";
 import { createDataLayer, parseCafeSlug, normalizeSlug, isValidSlug, customerMenuUrl } from "./supabase-client.js";
@@ -10,7 +10,7 @@ let publicCafeId = null;
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
-const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const esc = escapeHtml; // every user-supplied string goes through this before innerHTML
 
 const ICONS = {
   cup: '<path d="M5 9h11v6a5 5 0 0 1-5 5h-1a5 5 0 0 1-5-5Z" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M16 10h2a3 3 0 0 1 0 6h-2M8 3c0 1.5-1 1.8-1 3M12 3c0 1.5-1 1.8-1 3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>',
@@ -81,10 +81,22 @@ function landingView() {
     <span class="tag">رایگان و متن‌باز • مخصوص کافه و رستوران ایران</span>
     <h1>منوی هوشمند،<br/>فقط با <span class="gold">یک تپ</span></h1>
     <p class="lead">مشتری گوشی را به کارت روی میز نزدیک می‌کند و منو همان لحظه باز می‌شود. بدون اسکن QR، بدون نصب برنامه، بدون ثبت‌نام. مدیر هم قیمت و موجودی را هر لحظه عوض می‌کند، بدون چاپ دوباره کارت.</p>
+    <div class="hero-cta hero-cta-big">
+      <a class="btn btn-gold btn-hero" href="#/admin">🔐 ورود مدیر / پنل مدیر</a>
+      <a class="btn btn-hero" href="#/menu?table=5">👀 مشاهده منوی نمونه</a>
+    </div>
+    <p class="muted">بدون نصب برنامه و بدون Node؛ همین حالا با یک کلیک وارد پنل شو یا منوی مشتری را ببین.</p>
+    <div class="mascot-row">
+      <img class="mascot" src="assets/tapino-mascot.svg" alt="آدمک تاپینو می‌گوید: منو می‌خوای برای کافه‌ت؟ بدون هیچ هزینه‌ای بسپارش به ما!" width="560" height="360" loading="lazy" />
+    </div>
+    <div class="quickstart" aria-label="شروع سریع در سه قدم">
+      <a class="quick-step" href="#/admin"><b>۱</b><span>وارد پنل مدیر شو</span></a>
+      <a class="quick-step" href="#/admin"><b>۲</b><span>منو را بساز و منتشر کن</span></a>
+      <a class="quick-step" href="#/guide"><b>۳</b><span>لینک را روی کارت NFC بنویس</span></a>
+    </div>
     <div class="hero-cta">
-      <a class="btn btn-gold" href="#/menu?table=5">دیدن منوی مشتری</a>
-      <a class="btn" href="#/admin">پنل مدیر</a>
-      <a class="btn btn-ghost" href="#/designer">طراحی کارت میز</a>
+      <button class="btn btn-sm" id="copy-demo-link" type="button">📋 کپی لینک منوی نمونه</button>
+      <a class="btn btn-ghost btn-sm" href="#/designer">طراحی کارت میز</a>
     </div>
     <div class="pill-row">
       <span class="pill"><b>بدون QR</b> و دوربین</span>
@@ -139,6 +151,16 @@ function landingView() {
     <details class="faq"><summary>داده منو دست کیست؟</summary><p class="muted">دست خودت. هر وقت خواستی خروجی کامل JSON بگیر و به هر سیستمی منتقل کن.</p></details>
     <div class="hero-cta"><a class="btn btn-gold" href="#/menu?table=5">همین حالا دمو را ببین</a><a class="btn" href="#/guide">راهنمای NFC و چاپ</a></div>
   </section>`;
+}
+
+function bindLanding() {
+  const btn = $("#copy-demo-link");
+  if (!btn) return;
+  btn.onclick = async () => {
+    const url = `${location.origin}${location.pathname}#/menu?table=5`;
+    try { await navigator.clipboard.writeText(url); toast("لینک منوی نمونه کپی شد"); }
+    catch { toast(url); }
+  };
 }
 
 /* ---------- customer menu ---------- */
@@ -202,7 +224,7 @@ function renderItems() {
   box.innerHTML = items.map((item) => {
     const inCart = state.cart.filter((l) => l.id === item.id).reduce((s, l) => s + l.qty, 0);
     return `<article class="item ${item.available ? "" : "soldout"}">
-      <div class="thumb" style="background:linear-gradient(140deg,hsl(${item.hue} 65% 32%),hsl(${(item.hue + 40) % 360} 70% 18%))">${icon(item.icon)}</div>
+      <div class="thumb" style="background:linear-gradient(140deg,hsl(${clampNumber(item.hue, 0, 360, 35)} 65% 32%),hsl(${(clampNumber(item.hue, 0, 360, 35) + 40) % 360} 70% 18%))">${icon(item.icon)}</div>
       <div class="item-body">
         <h3>${esc(item.name)} ${item.available ? "" : '<span class="tag red">تمام شد</span>'}</h3>
         <div>${(item.tags || []).map((t) => `<span class="tag">${esc(t)}</span>`).join(" ")}</div>
@@ -211,9 +233,9 @@ function renderItems() {
         <div class="item-foot">
           <span class="price">${formatPrice(item.price)}</span>
           ${item.available ? `<span class="qty">
-            <button data-dec="${item.id}" aria-label="کم کردن">−</button><b>${faNum(inCart)}</b>
-            <button data-inc="${item.id}" aria-label="اضافه کردن">+</button></span>
-            <button class="btn btn-sm btn-ghost" data-detail="${item.id}">جزئیات</button>` : ""}
+            <button data-dec="${esc(item.id)}" aria-label="کم کردن">−</button><b>${faNum(inCart)}</b>
+            <button data-inc="${esc(item.id)}" aria-label="اضافه کردن">+</button></span>
+            <button class="btn btn-sm btn-ghost" data-detail="${esc(item.id)}">جزئیات</button>` : ""}
         </div>
       </div></article>`;
   }).join("");
@@ -240,7 +262,7 @@ function openDetail(id) {
   if (!item) return;
   const panel = $("#item-panel");
   panel.innerHTML = `
-    <div class="thumb" style="border-radius:16px;background:linear-gradient(140deg,hsl(${item.hue} 65% 32%),hsl(${(item.hue + 40) % 360} 70% 18%))">${icon(item.icon)}</div>
+    <div class="thumb" style="border-radius:16px;background:linear-gradient(140deg,hsl(${clampNumber(item.hue, 0, 360, 35)} 65% 32%),hsl(${(clampNumber(item.hue, 0, 360, 35) + 40) % 360} 70% 18%))">${icon(item.icon)}</div>
     <h2>${esc(item.name)}</h2>
     <p>${esc(item.desc)}</p>
     <p class="muted">ترکیبات: ${esc((item.ingredients || []).join("، "))}</p>
@@ -363,7 +385,8 @@ function adminView() {
       : "همه تغییرها همین‌جا ذخیره می‌شوند و بلافاصله در منوی مشتری دیده می‌شوند. داده‌ها فقط روی همین دستگاه‌اند؛ هر وقت خواستی خروجی بگیر."}</p>
     ${IS_REAL ? `<div class="card" style="margin-bottom:22px">
       <div class="toolbar" style="justify-content:space-between">
-        <label class="checkrow" style="margin:0"><input type="checkbox" id="cafe-published" ${state.cafe.isPublished ? "checked" : ""}/> منو برای مشتری منتشر شده باشد</label>
+        <span class="tag ${state.cafe.isPublished ? "green" : "red"}" id="publish-status">${state.cafe.isPublished ? "✅ منو منتشر شده؛ مشتری‌ها می‌بینندش" : "⏸ منو منتشر نشده؛ مشتری‌ها نمی‌بینندش"}</span>
+        <label class="checkrow" style="margin:0"><input type="checkbox" id="cafe-published" ${state.cafe.isPublished ? "checked" : ""}/> انتشار منو برای مشتری</label>
         <button class="btn btn-sm btn-ghost" id="logout-btn">خروج از حساب</button>
       </div>
       <p class="muted">لینک منوی مشتری (همین را روی کارت NFC بنویس):</p>
@@ -397,12 +420,12 @@ function adminView() {
     <div class="table-scroll"><table class="admin-table">
       <thead><tr><th>نام</th><th>دسته</th><th>قیمت (تومان)</th><th>هزینه مواد</th><th>موجود</th><th></th></tr></thead>
       <tbody>${state.items.map((i) => `<tr>
-        <td><input data-edit="name" data-id="${i.id}" value="${esc(i.name)}"/></td>
+        <td><input data-edit="name" data-id="${esc(i.id)}" value="${esc(i.name)}"/></td>
         <td>${esc(i.category)}</td>
-        <td><input data-edit="price" data-id="${i.id}" type="number" value="${i.price}" style="width:130px"/></td>
-        <td><input data-edit="cost" data-id="${i.id}" type="number" value="${i.cost || 0}" style="width:120px"/></td>
-        <td><label class="switch"><input type="checkbox" data-avail="${i.id}" ${i.available ? "checked" : ""}/><span></span></label></td>
-        <td><button class="btn btn-sm btn-ghost" data-del="${i.id}">حذف</button></td>
+        <td><input data-edit="price" data-id="${esc(i.id)}" type="number" min="0" value="${clampNumber(i.price, 0, 100000000)}" style="width:130px"/></td>
+        <td><input data-edit="cost" data-id="${esc(i.id)}" type="number" min="0" value="${clampNumber(i.cost, 0, 100000000)}" style="width:120px"/></td>
+        <td><label class="switch"><input type="checkbox" data-avail="${esc(i.id)}" ${i.available ? "checked" : ""}/><span></span></label></td>
+        <td><button class="btn btn-sm btn-ghost" data-del="${esc(i.id)}">حذف</button></td>
       </tr>`).join("")}</tbody>
     </table></div>
 
@@ -428,7 +451,7 @@ function adminView() {
     <div class="grid grid-2" style="margin-top:22px">
       <div class="card">
         <h2>درخواست‌های میز</h2>
-        ${state.requests.length ? state.requests.slice(0, 10).map((r) => `<div class="line-row"><span>${r.type === "waiter" ? "صدا زدن گارسون" : r.type === "bill" ? "درخواست صورت‌حساب" : "سفارش"} — میز ${faNum(r.table)}${r.status === "done" ? ' <span class="tag green">انجام شد</span>' : ""}</span><span class="muted">${new Date(r.at).toLocaleTimeString("fa-IR")}${IS_REAL && r.id && r.status !== "done" ? ` <button class="btn btn-sm btn-ghost" data-req-done="${r.id}">انجام شد</button>` : ""}</span></div>`).join("") : '<p class="muted">هنوز درخواستی ثبت نشده؛ از منوی مشتری امتحان کن.</p>'}
+        ${state.requests.length ? state.requests.slice(0, 10).map((r) => `<div class="line-row"><span>${r.type === "waiter" ? "صدا زدن گارسون" : r.type === "bill" ? "درخواست صورت‌حساب" : "سفارش"} — میز ${faNum(r.table)}${r.status === "done" ? ' <span class="tag green">انجام شد</span>' : ""}</span><span class="muted">${new Date(r.at).toLocaleTimeString("fa-IR")}${IS_REAL && r.id && r.status !== "done" ? ` <button class="btn btn-sm btn-ghost" data-req-done="${esc(r.id)}">انجام شد</button>` : ""}</span></div>`).join("") : '<p class="muted">هنوز درخواستی ثبت نشده؛ از منوی مشتری امتحان کن.</p>'}
       </div>
       <div class="card">
         <h2>داده و پشتیبان</h2>
@@ -501,8 +524,17 @@ function bindAdmin() {
   $("#import-file").onchange = async (e) => {
     try {
       const data = JSON.parse(await e.target.files[0].text());
-      if (Array.isArray(data.items)) state.items = data.items;
-      if (data.cafe) state.cafe = { ...state.cafe, ...data.cafe };
+      // Imported JSON is untrusted: sanitize types, lengths and ids (XSS guard).
+      const items = sanitizeItems(data.items);
+      if (!items.length) { toast("در فایل آیتم معتبری پیدا نشد"); return; }
+      state.items = items;
+      state.categories = [...new Set(items.map((i) => i.category))];
+      if (data.cafe && typeof data.cafe === "object") {
+        const c = data.cafe;
+        state.cafe = { ...state.cafe,
+          name: String(c.name || state.cafe.name).slice(0, 80),
+          wifi: String(c.wifi || state.cafe.wifi).slice(0, 64) };
+      }
       save(); toast("منو وارد شد"); route();
     } catch { toast("فایل معتبر نیست"); }
   };
@@ -525,6 +557,7 @@ function bindAdmin() {
       try {
         state.cafe = await db.saveCafe(state.cafe);
         toast(state.cafe.isPublished ? "منو منتشر شد؛ مشتری‌ها حالا می‌بینندش" : "منو از انتشار خارج شد؛ مشتری‌ها دیگر نمی‌بینندش");
+        route();
       } catch (err) { toast(err.message); }
     };
     const seedBtn = $("#seed-btn");
@@ -571,8 +604,8 @@ function designerView() {
         <div class="field"><label>شعار روی کارت</label><input id="d-slogan" value="${esc(d.slogan)}"/></div>
         <div class="field"><label>لینک کوتاه منو</label><input id="d-link" value="${esc(d.link)}" dir="ltr" style="text-align:left"/></div>
         <div class="toolbar">
-          <div class="grow field"><label>از میز</label><input id="d-from" type="number" min="1" value="${d.from}"/></div>
-          <div class="grow field"><label>تا میز</label><input id="d-to" type="number" min="1" value="${d.to}"/></div>
+          <div class="grow field"><label>از میز</label><input id="d-from" type="number" min="1" value="${clampNumber(d.from, 1, 999, 1)}"/></div>
+          <div class="grow field"><label>تا میز</label><input id="d-to" type="number" min="1" value="${clampNumber(d.to, 1, 999, 6)}"/></div>
         </div>
         <button class="btn btn-gold btn-block" id="print-btn">چاپ / ذخیره PDF کارت‌ها</button>
         <button class="btn btn-block" id="svg-btn" style="margin-top:10px">دانلود کارت نمونه (SVG)</button>
@@ -849,9 +882,10 @@ async function route() {
       render(adminView(), bindAdmin);
     } else if (path === "/designer") { render(designerView(), bindDesigner); }
     else if (path === "/guide") { render(guideView()); }
-    else { render(landingView()); }
+    else { render(landingView(), bindLanding); }
   } catch (err) {
-    render(`<section class="wrap section"><div class="empty">${esc(err.message || "خطایی پیش آمد")}<br/><button class="btn btn-gold" onclick="location.reload()">تلاش دوباره</button></div></section>`);
+    render(`<section class="wrap section"><div class="empty">${esc(err.message || "خطایی پیش آمد")}<br/><button class="btn btn-gold" id="retry-btn" type="button">تلاش دوباره</button></div></section>`,
+      () => { const b = $("#retry-btn"); if (b) b.onclick = () => location.reload(); });
   }
 }
 window.addEventListener("hashchange", route);
