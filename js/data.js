@@ -33,8 +33,21 @@ export const SAMPLE_ITEMS = [
   { id: "cheesecake", name: "چیزکیک نیویورکی", category: "کیک و دسر", price: 195000, cost: 78000, popularity: 76, available: true, tags: ["جدید"], desc: "چیزکیک لطیف با پایه بیسکویتی و سس توت‌فرنگی.", ingredients: ["پنیر خامه‌ای", "بیسکویت", "توت‌فرنگی"], allergens: ["گلوتن", "لبنیات"], prepMin: 3, kcal: 520, hue: 340, icon: "cake" },
 ];
 
-export const ADDONS = [
-  { id: "extra-shot", name: "شات اضافه اسپرسو", price: 45000 },
-  { id: "oat-milk", name: "شیر جو دوسر", price: 35000 },
-  { id: "extra-cheese", name: "پنیر اضافه", price: 40000 },
+/**
+ * Addons belong to a cafe and optionally to one category (category: null =
+ * every category). In real mode they live in the `addons` table
+ * (supabase/schema.sql) with cafe_id + category_id; this is only the demo seed.
+ */
+export const SAMPLE_ADDONS = [
+  { id: "extra-shot", cafeSlug: "tapino-cafe", category: "قهوه و نوشیدنی گرم", name: "شات اضافه اسپرسو", price: 45000, available: true },
+  { id: "oat-milk", cafeSlug: "tapino-cafe", category: "قهوه و نوشیدنی گرم", name: "شیر جو دوسر", price: 35000, available: true },
+  { id: "extra-cheese", cafeSlug: "tapino-cafe", category: "غذای اصلی", name: "پنیر اضافه", price: 40000, available: true },
 ];
+
+/** Addons available for an item: same cafe, available, category match or global. */
+export function addonsFor(addons, item, cafeSlug = null) {
+  return (Array.isArray(addons) ? addons : []).filter((a) =>
+    a && a.available !== false &&
+    (!cafeSlug || !a.cafeSlug || a.cafeSlug === cafeSlug) &&
+    (!a.category || a.category === item?.category));
+}
