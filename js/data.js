@@ -11,6 +11,7 @@ export const SAMPLE_CAFE = {
   hours: { open: "08:00", close: "23:30" },
   serviceRate: 0.1,
   taxRate: 0.1,
+  taxOnService: true,
   orderNote: "برای ثبت سفارش، انتخاب‌هات رو به گارسون نشون بده یا از همین صفحه درخواستت رو بفرست.",
 };
 
@@ -39,9 +40,9 @@ export const SAMPLE_ITEMS = [
  * (supabase/schema.sql) with cafe_id + category_id; this is only the demo seed.
  */
 export const SAMPLE_ADDONS = [
-  { id: "extra-shot", cafeSlug: "tapino-cafe", category: "قهوه و نوشیدنی گرم", name: "شات اضافه اسپرسو", price: 45000, available: true },
-  { id: "oat-milk", cafeSlug: "tapino-cafe", category: "قهوه و نوشیدنی گرم", name: "شیر جو دوسر", price: 35000, available: true },
-  { id: "extra-cheese", cafeSlug: "tapino-cafe", category: "غذای اصلی", name: "پنیر اضافه", price: 40000, available: true },
+  { id: "extra-shot", cafeSlug: "tapino-cafe", category: "قهوه و نوشیدنی گرم", categoryIds: ["قهوه و نوشیدنی گرم"], name: "شات اضافه اسپرسو", price: 45000, available: true },
+  { id: "oat-milk", cafeSlug: "tapino-cafe", category: "قهوه و نوشیدنی گرم", categoryIds: ["قهوه و نوشیدنی گرم"], name: "شیر جو دوسر", price: 35000, available: true },
+  { id: "extra-cheese", cafeSlug: "tapino-cafe", category: "غذای اصلی", categoryIds: ["غذای اصلی"], name: "پنیر اضافه", price: 40000, available: true },
 ];
 
 /** Addons available for an item: same cafe, available, category match or global. */
@@ -49,5 +50,6 @@ export function addonsFor(addons, item, cafeSlug = null) {
   return (Array.isArray(addons) ? addons : []).filter((a) =>
     a && a.available !== false &&
     (!cafeSlug || !a.cafeSlug || a.cafeSlug === cafeSlug) &&
-    (!a.category || a.category === item?.category));
+    ((!a.category && !(a.categoryIds || []).length) || a.category === item?.category ||
+     (a.categoryIds || []).includes(item?.category) || (a.categoryIds || []).includes(item?.categoryId)));
 }
