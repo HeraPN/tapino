@@ -8,7 +8,7 @@
 
 ![Tapino تاپینو — منوی هوشمند، فقط با یک تپ](assets/tapino-github-banner.svg)
 
-<p align="center"><img src="assets/tapino-mascot.svg" width="760" alt="آدمک تاپینو: منو می‌خوای برای کافه‌ت؟ بدون هیچ هزینه‌ای بسپارش به ما!"/></p>
+<p align="center"><img src="assets/tapino-mascot.svg" width="640" alt="آدمک تاپینو: منو می‌خوای برای کافه‌ت؟ بدون هیچ هزینه‌ای بسپارش به ما!"/></p>
 
 # Tapino تاپینو
 
