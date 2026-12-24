@@ -115,7 +115,77 @@ export function validateItem(item) {
   const errors = [];
   if (!item.name || !item.name.trim()) errors.push("نام آیتم لازم است.");
   if (!item.category) errors.push("دسته‌بندی لازم است.");
+  if (String(item.name || "").length > LIMITS.name) errors.push("نام آیتم خیلی طولانی است.");
+  if (String(item.desc || "").length > LIMITS.desc) errors.push("توضیح آیتم خیلی طولانی است.");
   if (!(Number(item.price) > 0)) errors.push("قیمت باید بیشتر از صفر باشد.");
+  if (Number(item.price) > LIMITS.price) errors.push("قیمت بیش از حد بزرگ است.");
   if (item.cost != null && Number(item.cost) < 0) errors.push("هزینه مواد نمی‌تواند منفی باشد.");
   return errors;
+}
+
+/* ---------- security helpers ---------- */
+
+/** Escape any user-supplied text before putting it into HTML (XSS guard). */
+export function escapeHtml(value) {
+  return String(value ?? "").replace(/[&<>"']/g, (c) => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+  }[c]));
+}
+
+export const LIMITS = { name: 80, category: 60, desc: 300, tag: 30, price: 100_000_000, items: 500 };
+
+/** Ids that are safe inside HTML attributes / selectors without escaping surprises. */
+export function isSafeId(id) {
+  return /^[A-Za-z0-9_-]{1,64}$/.test(String(id ?? ""));
+}
+
+export function clampNumber(value, min, max, fallback = 0) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(max, Math.max(min, n));
+}
+
+const cleanText = (v, max) => String(v ?? "").replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, max);
+const cleanList = (v, maxItems = 12) =>
+  (Array.isArray(v) ? v : []).slice(0, maxItems).map((x) => cleanText(x, LIMITS.tag)).filter(Boolean);
+
+/**
+ * Sanitize one menu item coming from untrusted input (JSON import, storage).
+ * Returns null for items that cannot be made safe/valid.
+ */
+export function sanitizeItem(raw, index = 0) {
+  if (!raw || typeof raw !== "object") return null;
+  const item = {
+    id: isSafeId(raw.id) ? String(raw.id) : `item-imported-${index + 1}`,
+    name: cleanText(raw.name, LIMITS.name),
+    category: cleanText(raw.category, LIMITS.category) || "بدون دسته",
+    desc: cleanText(raw.desc, LIMITS.desc),
+    price: Math.round(clampNumber(raw.price, 0, LIMITS.price)),
+    cost: Math.round(clampNumber(raw.cost, 0, LIMITS.price)),
+    popularity: Math.round(clampNumber(raw.popularity, 0, 100, 50)),
+    available: raw.available !== false,
+    tags: cleanList(raw.tags),
+    ingredients: cleanList(raw.ingredients),
+    allergens: cleanList(raw.allergens),
+    prepMin: Math.round(clampNumber(raw.prepMin, 0, 240, 5)),
+    kcal: Math.round(clampNumber(raw.kcal, 0, 10000)),
+    hue: Math.round(clampNumber(raw.hue, 0, 360, 35)),
+    icon: ["cup", "tea", "glass", "plate", "burger", "cake"].includes(raw.icon) ? raw.icon : "plate",
+  };
+  return item.name && item.price > 0 ? item : null;
+}
+
+/** Sanitize a whole imported menu; caps count and drops invalid items. */
+export function sanitizeItems(rawItems) {
+  if (!Array.isArray(rawItems)) return [];
+  const seen = new Set();
+  const out = [];
+  for (const [i, raw] of rawItems.slice(0, LIMITS.items).entries()) {
+    const item = sanitizeItem(raw, i);
+    if (!item) continue;
+    if (seen.has(item.id)) item.id = `${item.id}-${i + 1}`;
+    seen.add(item.id);
+    out.push(item);
+  }
+  return out;
 }
