@@ -107,4 +107,13 @@ https://herapn.github.io/tapino/#/menu?cafe=cafe-aftab&table=5
 | صفحه لود نمی‌شود / خطای اتصال | دامنه Supabase روی اینترنت تو فیلتر است؛ با فیلترشکن تست کن و قبل از چاپ کارت، اتصال مشتری بدون فیلترشکن را بررسی کن. |
 | پروژه Supabase خوابیده | پلن رایگان بعد از مدتی بی‌استفاده ماندن پروژه را Pause می‌کند؛ از داشبورد Supabase دوباره Restore کن. |
 
+## هدرهای امنیتی و og:image روی میزبان‌ها
+
+برای کاربران نسخه واقعی، اعمال فایل به‌روزشده `supabase/schema.sql` توصیه می‌شود.
+
+- **Cloudflare Pages:** فایل `_headers` با `X-Content-Type-Options: nosniff`، `Referrer-Policy: strict-origin-when-cross-origin` و CSP هم‌سطح `index.html`.
+- **Netlify:** همان هدرها در `netlify.toml` بخش `[[headers]]`.
+- **Vercel:** همان هدرها در `vercel.json` بخش `headers`.
+- **og:image:** در `index.html` آدرس مطلق `https://` دامنه خودت را جایگزین کن تا پیش‌نمایش اشتراک‌گذاری درست دیده شود؛ فایل پیش‌فرض `assets/tapino-og.png` با ابعاد 1200×630 است.
+
 </div>
