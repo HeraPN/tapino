@@ -160,3 +160,10 @@ details.faq summary{cursor:pointer;font-weight:800}
   .cards-preview{gap:10mm}
   .table-card{box-shadow:none;break-inside:avoid;-webkit-print-color-adjust:exact;print-color-adjust:exact}
 }
+
+/* mode banner (demo vs real) */
+.mode-banner{max-width:1120px;margin:16px auto 0;padding:12px 18px;border-radius:14px;border:1px solid var(--line);font-size:.95rem}
+.mode-banner.demo{background:rgba(255,107,107,.12);border-color:rgba(255,107,107,.45)}
+.mode-banner.real{background:rgba(62,207,142,.10);border-color:rgba(62,207,142,.4)}
+.mode-banner a{color:var(--gold2);font-weight:800;text-decoration:underline}
+@media(max-width:1160px){.mode-banner{margin-inline:18px}}
