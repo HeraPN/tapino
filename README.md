@@ -6,10 +6,9 @@
 
 <p align="center"><a href="https://herapn.github.io/tapino/"><img src="https://img.shields.io/badge/▶_همین_حالا_بدون_نصب_امتحان_کن-دموی_زنده-f5a623?style=for-the-badge" alt="دموی زنده تاپینو"/></a></p>
 
-![آدمک تاپینو: منو می‌خوای برای کافه‌ت؟ بدون هیچ هزینه‌ای بسپارش به ما!](assets/tapino-mascot.svg)
-
-
 ![Tapino تاپینو — منوی هوشمند، فقط با یک تپ](assets/tapino-github-banner.svg)
+
+<p align="center"><img src="assets/tapino-mascot.svg" width="760" alt="آدمک تاپینو: منو می‌خوای برای کافه‌ت؟ بدون هیچ هزینه‌ای بسپارش به ما!"/></p>
 
 # Tapino تاپینو
 
