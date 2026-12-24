@@ -1,4 +1,8 @@
--- Tapino v2 — Supabase schema with Row Level Security
+-- Tapino — Supabase schema with Row Level Security (open-source threat model)
+-- Assume the attacker reads ALL of this code and has the public anon key.
+-- Security therefore rests ONLY on Supabase Auth + RLS + column grants +
+-- database constraints below — never on hiding code or keys in the frontend.
+-- There is no such thing as absolute/unhackable security; see SECURITY.md.
 -- Run this whole file once in Supabase Dashboard → SQL Editor.
 --
 -- Security model:
@@ -18,8 +22,8 @@ create extension if not exists pgcrypto;
 -- ---------------------------------------------------------------- profiles
 create table if not exists public.profiles (
   id uuid primary key references auth.users (id) on delete cascade,
-  email text not null,
-  display_name text,
+  email text not null check (char_length(email) between 3 and 254),
+  display_name text check (display_name is null or char_length(display_name) <= 80),
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
@@ -28,19 +32,19 @@ create table if not exists public.profiles (
 create table if not exists public.cafes (
   id uuid primary key default gen_random_uuid(),
   owner_id uuid not null default auth.uid() references auth.users (id) on delete cascade,
-  name text not null check (char_length(trim(name)) > 0),
+  name text not null check (char_length(trim(name)) between 1 and 80),
   slug text not null unique check (slug ~ '^[a-z0-9]+(-[a-z0-9]+)*$' and char_length(slug) between 3 and 60),
-  type text not null default 'کافه',
-  city text not null default '',
-  address text not null default '',
-  phone text not null default '',
-  instagram text not null default '',
-  wifi_password text not null default '',
-  open_time text not null default '08:00',
-  close_time text not null default '23:30',
+  type text not null default 'کافه' check (char_length(type) <= 40),
+  city text not null default '' check (char_length(city) <= 60),
+  address text not null default '' check (char_length(address) <= 200),
+  phone text not null default '' check (char_length(phone) <= 32),
+  instagram text not null default '' check (char_length(instagram) <= 64),
+  wifi_password text not null default '' check (char_length(wifi_password) <= 64),
+  open_time text not null default '08:00' check (open_time ~ '^[0-9]{2}:[0-9]{2}$'),
+  close_time text not null default '23:30' check (close_time ~ '^[0-9]{2}:[0-9]{2}$'),
   service_rate numeric(5,4) not null default 0.10 check (service_rate >= 0 and service_rate <= 1),
   tax_rate numeric(5,4) not null default 0.10 check (tax_rate >= 0 and tax_rate <= 1),
-  order_note text not null default '',
+  order_note text not null default '' check (char_length(order_note) <= 300),
   is_published boolean not null default false,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
@@ -50,7 +54,7 @@ create table if not exists public.cafes (
 create table if not exists public.categories (
   id uuid primary key default gen_random_uuid(),
   cafe_id uuid not null references public.cafes (id) on delete cascade,
-  name text not null check (char_length(trim(name)) > 0),
+  name text not null check (char_length(trim(name)) between 1 and 60),
   sort_order int not null default 0,
   created_at timestamptz not null default now(),
   unique (cafe_id, name)
@@ -61,20 +65,20 @@ create table if not exists public.menu_items (
   id uuid primary key default gen_random_uuid(),
   cafe_id uuid not null references public.cafes (id) on delete cascade,
   category_id uuid references public.categories (id) on delete set null,
-  name text not null check (char_length(trim(name)) > 0),
-  description text not null default '',
-  price bigint not null check (price > 0),
+  name text not null check (char_length(trim(name)) between 1 and 80),
+  description text not null default '' check (char_length(description) <= 300),
+  price bigint not null check (price > 0 and price <= 100000000),
   -- Private: only the owning manager may read this column (see grants below).
-  cost bigint not null default 0 check (cost >= 0),
+  cost bigint not null default 0 check (cost >= 0 and cost <= 100000000),
   popularity int not null default 50 check (popularity between 0 and 100),
   is_available boolean not null default true,
-  tags text[] not null default '{}',
-  ingredients text[] not null default '{}',
-  allergens text[] not null default '{}',
-  prep_minutes int not null default 5 check (prep_minutes >= 0),
-  kcal int not null default 0 check (kcal >= 0),
+  tags text[] not null default '{}' check (cardinality(tags) <= 12),
+  ingredients text[] not null default '{}' check (cardinality(ingredients) <= 30),
+  allergens text[] not null default '{}' check (cardinality(allergens) <= 20),
+  prep_minutes int not null default 5 check (prep_minutes between 0 and 240),
+  kcal int not null default 0 check (kcal between 0 and 10000),
   hue int not null default 35 check (hue between 0 and 360),
-  icon text not null default 'plate',
+  icon text not null default 'plate' check (icon in ('cup','tea','glass','plate','burger','cake')),
   sort_order int not null default 0,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
@@ -84,10 +88,10 @@ create table if not exists public.menu_items (
 create table if not exists public.table_requests (
   id uuid primary key default gen_random_uuid(),
   cafe_id uuid not null references public.cafes (id) on delete cascade,
-  table_number int not null check (table_number between 1 and 10000),
+  table_number int not null check (table_number between 1 and 999),
   type text not null check (type in ('waiter', 'bill', 'order')),
-  total bigint not null default 0 check (total >= 0),
-  items jsonb not null default '[]'::jsonb,
+  total bigint not null default 0 check (total >= 0 and total <= 100000000),
+  items jsonb not null default '[]'::jsonb check (jsonb_typeof(items) = 'array' and jsonb_array_length(items) <= 50 and pg_column_size(items) <= 8192),
   status text not null default 'new' check (status in ('new', 'done')),
   created_at timestamptz not null default now()
 );
@@ -285,6 +289,63 @@ create policy "table_requests: owner update" on public.table_requests
 drop policy if exists "table_requests: owner delete" on public.table_requests;
 create policy "table_requests: owner delete" on public.table_requests
   for delete to authenticated using (public.tapino_owns_cafe(cafe_id));
+
+-- FORCE RLS so even the table owner path cannot bypass policies.
+alter table public.profiles force row level security;
+alter table public.cafes force row level security;
+alter table public.categories force row level security;
+alter table public.menu_items force row level security;
+alter table public.table_requests force row level security;
+
+-- ------------------------------------------------------- immutability guard
+-- Ownership and the public slug can never be reassigned through the API,
+-- not even by the owner (prevents cafe hijack / link swapping on NFC cards).
+-- Child rows can never be moved to another cafe.
+create or replace function public.tapino_guard_cafe_identity()
+returns trigger
+language plpgsql
+as $$
+begin
+  if new.id <> old.id or new.owner_id <> old.owner_id or new.slug <> old.slug then
+    raise exception 'cafe id, owner_id and slug are immutable';
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists cafes_guard_identity on public.cafes;
+create trigger cafes_guard_identity before update on public.cafes
+  for each row execute function public.tapino_guard_cafe_identity();
+
+create or replace function public.tapino_guard_cafe_id()
+returns trigger
+language plpgsql
+as $$
+begin
+  if new.cafe_id <> old.cafe_id then
+    raise exception 'cafe_id is immutable';
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists categories_guard_cafe on public.categories;
+create trigger categories_guard_cafe before update on public.categories
+  for each row execute function public.tapino_guard_cafe_id();
+
+drop trigger if exists menu_items_guard_cafe on public.menu_items;
+create trigger menu_items_guard_cafe before update on public.menu_items
+  for each row execute function public.tapino_guard_cafe_id();
+
+drop trigger if exists table_requests_guard_cafe on public.table_requests;
+create trigger table_requests_guard_cafe before update on public.table_requests
+  for each row execute function public.tapino_guard_cafe_id();
+
+-- Helper functions: no public execute; only the roles whose policies call them.
+revoke execute on function public.tapino_owns_cafe(uuid) from public;
+revoke execute on function public.tapino_cafe_is_published(uuid) from public;
+grant execute on function public.tapino_owns_cafe(uuid) to authenticated;
+grant execute on function public.tapino_cafe_is_published(uuid) to anon, authenticated;
 
 -- ------------------------------------------------------------------ grants
 -- RLS decides which ROWS; grants decide which COLUMNS/operations exist at all.
