@@ -130,7 +130,8 @@ tapino/
 │   └── schema.sql      # جدول‌ها (از جمله افزودنی‌ها) و قانون‌های Row Level Security
 ├── scripts/
 │   ├── build-bundle.mjs  # ساخت js/bundle.js از ماژول‌ها (فقط توسعه‌دهنده)
-│   ├── serve.mjs         # سرور استاتیک محلی با Node داخلی (npm start)
+│   ├── dev-server.mjs    # سرور استاتیک محلی با Node داخلی (npm start)
+│   ├── serve.mjs         # نسخه قبلی سرور محلی
 │   └── make-mascot.py    # ساخت GIF آدمک تبلیغاتی
 ├── .github/
 │   ├── workflows/ci.yml  # تست و بررسی باندل روی هر push و PR
@@ -143,7 +144,7 @@ tapino/
 │   ├── prompt-v3.md    # پرامپت کامل نسخه سوم: تجربه کاربری، امنیت و آدمک تبلیغاتی
 │   ├── deploy.md       # دیپلوی، og:image و هدرهای امنیتی HTTP واقعی
 │   └── launch-kit.md   # متن‌های تبلیغاتی و فروش
-└── assets/             # بنر (SVG/PNG/WebP)، لوگو و آدمک تبلیغاتی (tapino-mascot.svg + tapino-mascot.gif)
+└── assets/             # بنر و og:image ‏(tapino-og.png)، لوگو و آدمک تبلیغاتی (tapino-mascot.svg + tapino-mascot.gif)
 ```
 
 ## فناوری
