@@ -19,7 +19,13 @@ export function bulkPriceChange(items, { mode = "percent", value = 0, roundStep 
   });
 }
 
-export function cartTotals(cart, items, { serviceRate = 0.1, taxRate = 0.1 } = {}) {
+/**
+ * Cart totals. Tax base is explicit and configurable:
+ *   taxBase: "subtotal+service" (default, Iranian VAT practice: tax applies
+ *            to the amount actually charged, service included)
+ *          | "subtotal" (tax only on items, service untaxed)
+ */
+export function cartTotals(cart, items, { serviceRate = 0.1, taxRate = 0.1, taxBase = "subtotal+service" } = {}) {
   const byId = new Map(items.map((i) => [i.id, i]));
   let subtotal = 0;
   let count = 0;
@@ -31,22 +37,42 @@ export function cartTotals(cart, items, { serviceRate = 0.1, taxRate = 0.1 } = {
     count += line.qty;
   }
   const service = Math.round(subtotal * serviceRate);
-  const tax = Math.round((subtotal + service) * taxRate);
-  return { subtotal, service, tax, total: subtotal + service + tax, count };
+  const tax = Math.round((taxBase === "subtotal" ? subtotal : subtotal + service) * taxRate);
+  return { subtotal, service, tax, taxBase, total: subtotal + service + tax, count };
 }
 
+/**
+ * Split a bill, rounding each share UP to the next 1,000 Toman.
+ * Returns the exact rounding difference so the UI can show it transparently:
+ * { perPerson, people, totalCollected, difference } where
+ * difference = totalCollected - total (>= 0).
+ */
 export function splitBill(total, people) {
   const n = Math.max(1, Math.floor(people) || 1);
-  return Math.ceil(total / n / 1000) * 1000;
+  const amount = Math.max(0, Number(total) || 0);
+  const perPerson = Math.ceil(amount / n / 1000) * 1000;
+  const totalCollected = perPerson * n;
+  return { perPerson, people: n, totalCollected, difference: totalCollected - amount };
 }
 
-const normalize = (s) =>
-  String(s || "")
-    .replace(/[ي]/g, "ی")
-    .replace(/[ك]/g, "ک")
+/**
+ * Persian/Arabic text normalization for search: ZWNJ and tatweel removed,
+ * Arabic letter variants folded to Persian, Persian/Arabic digits to Latin.
+ */
+export function normalize(s) {
+  return String(s || "")
+    .replace(/[\u200c\u0640\u064b-\u0652\u0654\u0655\u0670]/g, "")
+    .replace(/ي/g, "ی")
+    .replace(/ك/g, "ک")
+    .replace(/ة/g, "ه")
+    .replace(/[أإ]/g, "ا")
+    .replace(/ؤ/g, "و")
+    .replace(/[۰-۹]/g, (d) => String("۰۱۲۳۴۵۶۷۸۹".indexOf(d)))
+    .replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d)))
     .replace(/\s+/g, " ")
     .trim()
     .toLowerCase();
+}
 
 export function filterItems(items, { query = "", category = "همه", tag = null, onlyAvailable = false, sort = "popular" } = {}) {
   const q = normalize(query);
@@ -93,11 +119,20 @@ export function menuEngineering(items) {
   });
 }
 
+const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+export const isValidTime = (t) => TIME_RE.test(String(t || ""));
+
+/**
+ * Open now? Returns null for missing/invalid HH:MM input.
+ * open === close means the cafe is open 24 hours (always true).
+ * close < open means it closes after midnight.
+ */
 export function isOpenNow(hours, now = new Date()) {
-  if (!hours || !hours.open || !hours.close) return null;
+  if (!hours || !isValidTime(hours.open) || !isValidTime(hours.close)) return null;
+  if (hours.open === hours.close) return true; // 24-hour cafe
   const toMin = (t) => {
     const [h, m] = t.split(":").map(Number);
-    return h * 60 + (m || 0);
+    return h * 60 + m;
   };
   const cur = now.getHours() * 60 + now.getMinutes();
   const open = toMin(hours.open);
@@ -119,7 +154,11 @@ export function validateItem(item) {
   if (String(item.desc || "").length > LIMITS.desc) errors.push("توضیح آیتم خیلی طولانی است.");
   if (!(Number(item.price) > 0)) errors.push("قیمت باید بیشتر از صفر باشد.");
   if (Number(item.price) > LIMITS.price) errors.push("قیمت بیش از حد بزرگ است.");
-  if (item.cost != null && Number(item.cost) < 0) errors.push("هزینه مواد نمی‌تواند منفی باشد.");
+  if (item.cost != null && !Number.isFinite(Number(item.cost))) errors.push("هزینه مواد باید عدد باشد.");
+  else if (item.cost != null && Number(item.cost) < 0) errors.push("هزینه مواد نمی‌تواند منفی باشد.");
+  if (Number.isFinite(Number(item.cost)) && Number(item.price) > 0 && Number(item.cost) > Number(item.price)) {
+    errors.push("هشدار: هزینه مواد از قیمت فروش بیشتر است؛ حاشیه سود منفی می‌شود.");
+  }
   return errors;
 }
 
@@ -183,7 +222,10 @@ export function sanitizeItems(rawItems) {
   for (const [i, raw] of rawItems.slice(0, LIMITS.items).entries()) {
     const item = sanitizeItem(raw, i);
     if (!item) continue;
-    if (seen.has(item.id)) item.id = `${item.id}-${i + 1}`;
+    let candidate = item.id;
+    let suffix = i + 1;
+    while (seen.has(candidate)) candidate = `${item.id}-${suffix++}`;
+    item.id = candidate;
     seen.add(item.id);
     out.push(item);
   }
