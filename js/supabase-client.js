@@ -210,7 +210,7 @@ export function sanitizeTableRequest({ cafeId, table, type, total = 0, items = [
   }
   const cleanItems = (Array.isArray(items) ? items : []).slice(0, 50).map((l) => ({
     id: String(l?.id ?? "").slice(0, 64),
-    qty: Math.min(99, Math.max(1, Math.floor(Number(l?.qty)) || 1)),
+    qty: Math.min(50, Math.max(1, Math.floor(Number(l?.qty)) || 1)),
     addons: (Array.isArray(l?.addons) ? l.addons : []).slice(0, 10)
       .map((a) => ({ id: String(a?.id ?? a ?? "").slice(0, 64) }))
       .filter((a) => /^[A-Za-z0-9_-]+$/.test(a.id)),
@@ -222,6 +222,7 @@ export function sanitizeTableRequest({ cafeId, table, type, total = 0, items = [
   return {
     cafe_id: cafeId,
     table_number: tableNumber,
+    table_code: `table-${tableNumber}`,
     type,
     total: 0,
     items: cleanItems,
@@ -235,6 +236,7 @@ export function friendlyAuthError(message = "") {
   if (m.includes("already registered") || m.includes("already exists")) return "با این ایمیل قبلاً ثبت‌نام شده؛ وارد شو.";
   if (m.includes("password should be at least")) return "رمز عبور باید حداقل ۶ حرف باشد.";
   if (m.includes("email not confirmed")) return "اول ایمیلت را از لینکی که برایت فرستاده شده تأیید کن، بعد وارد شو.";
+  if (m.includes("rate_limited")) return "درخواست شما به‌تازگی ثبت شده، لطفاً چند لحظه صبر کنید.";
   if (m.includes("rate limit") || m.includes("too many")) return "تلاش‌ها زیاد شده؛ چند دقیقه صبر کن و دوباره امتحان کن.";
   if (m.includes("failed to fetch") || m.includes("network")) return "اتصال به سرور برقرار نشد؛ اینترنت را بررسی کن و دوباره امتحان کن.";
   return "یک خطا پیش آمد؛ دوباره امتحان کن.";
