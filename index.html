@@ -2,6 +2,10 @@
 <html lang="fa" dir="rtl">
 <head>
   <meta charset="utf-8" />
+  <!-- Security headers (GitHub Pages cannot set real headers; meta equivalents) -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' https://cdn.jsdelivr.net 'unsafe-inline'; font-src 'self' https://cdn.jsdelivr.net data:; img-src 'self' data:; connect-src 'self' https://*.supabase.co; object-src 'none'; base-uri 'self'; form-action 'self'" />
+  <meta name="referrer" content="strict-origin-when-cross-origin" />
+  <meta http-equiv="X-Content-Type-Options" content="nosniff" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Tapino تاپینو — منوی هوشمند، فقط با یک تپ</title>
   <meta name="description" content="تاپینو جایگزین ساده‌تر QR کد منوی کافه و رستوران است: مشتری گوشی را به کارت NFC روی میز نزدیک می‌کند و منو باز می‌شود. رایگان و متن‌باز، مخصوص مدیران کافه و رستوران در ایران." />
@@ -27,7 +31,7 @@
       <a href="#/designer">طراح کارت</a>
       <a href="#/guide">راهنمای NFC</a>
     </nav>
-    <a class="btn btn-gold btn-sm" href="#/menu?table=5">دموی زنده</a>
+    <a class="btn btn-gold btn-sm" href="#/admin">🔐 ورود مدیر</a>
   </header>
 
   <main id="app" tabindex="-1"></main>
@@ -46,6 +50,7 @@
   </footer>
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
-  <script type="module" src="js/app.js"></script>
+  <!-- Classic bundle: works on GitHub Pages and by opening this file directly. -->
+  <script src="js/bundle.js"></script>
 </body>
 </html>
