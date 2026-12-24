@@ -1,0 +1,1 @@
+{"description":"Tapino — منوی هوشمند، فقط با یک تپ. منوی دیجیتال NFC رایگان و متن‌باز برای کافه و رستوران ایران.","engines":{"node":">=18"},"license":"MIT","name":"tapino","private":true,"scripts":{"start":"python3 -m http.server 5173","test":"node --test tests/*.test.js"},"type":"module","version":"0.1.0"}
