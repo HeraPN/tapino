@@ -89,10 +89,14 @@ export function mapCafeRow(row) {
   };
 }
 
-export function cafeToRow(cafe) {
-  return {
+/**
+ * App cafe → DB row. On PATCH (forPatch) slug is omitted entirely: the
+ * cafes_guard_identity trigger makes slug immutable, so sending it back
+ * (even unchanged through some clients) risks a needless conflict.
+ */
+export function cafeToRow(cafe, { forPatch = false } = {}) {
+  const row = {
     name: cafe.name,
-    slug: normalizeSlug(cafe.slug),
     type: cafe.type || "کافه",
     city: cafe.city || "",
     address: cafe.address || "",
@@ -106,6 +110,8 @@ export function cafeToRow(cafe) {
     order_note: cafe.orderNote || "",
     is_published: Boolean(cafe.isPublished),
   };
+  if (!forPatch) row.slug = normalizeSlug(cafe.slug);
+  return row;
 }
 
 /** DB menu item row → app item shape. Public rows have no cost → cost stays 0. */
@@ -153,6 +159,33 @@ export function itemToRow(item, cafeId, categoryId = null) {
   };
 }
 
+/** DB addon row → app addon shape (addons belong to a cafe + optional category). */
+export function mapAddonRow(row, categoryName = "") {
+  return {
+    id: row.id,
+    cafeId: row.cafe_id,
+    categoryId: row.category_id || null,
+    category: categoryName || row.category || null,
+    name: row.name || "",
+    price: Number(row.price) || 0,
+    available: row.is_available !== false,
+    sortOrder: Number(row.sort_order) || 0,
+  };
+}
+
+export function addonToRow(addon, cafeId, categoryId = null) {
+  return {
+    cafe_id: cafeId,
+    category_id: categoryId,
+    name: String(addon.name || "").slice(0, 80),
+    price: Math.min(100_000_000, Math.max(0, Math.round(Number(addon.price) || 0))),
+    is_available: addon.available !== false,
+    sort_order: Math.round(Number(addon.sortOrder) || 0),
+  };
+}
+
+export const PUBLIC_ADDON_COLUMNS = "id,cafe_id,category_id,name,price,is_available,sort_order";
+
 // Public column lists — deliberately exclude cafes.owner_id and menu_items.cost.
 export const PUBLIC_CAFE_COLUMNS =
   "id,name,slug,type,city,address,phone,instagram,wifi_password,open_time,close_time,service_rate,tax_rate,order_note,is_published";
@@ -178,13 +211,19 @@ export function sanitizeTableRequest({ cafeId, table, type, total = 0, items = [
   const cleanItems = (Array.isArray(items) ? items : []).slice(0, 50).map((l) => ({
     id: String(l?.id ?? "").slice(0, 64),
     qty: Math.min(99, Math.max(1, Math.floor(Number(l?.qty)) || 1)),
-    addons: (Array.isArray(l?.addons) ? l.addons : []).slice(0, 10).map((a) => String(a).slice(0, 64)),
+    addons: (Array.isArray(l?.addons) ? l.addons : []).slice(0, 10)
+      .map((a) => ({ id: String(a?.id ?? a ?? "").slice(0, 64) }))
+      .filter((a) => /^[A-Za-z0-9_-]+$/.test(a.id)),
   })).filter((l) => /^[A-Za-z0-9_-]+$/.test(l.id));
+  // `total` is NEVER trusted from the client: a BEFORE INSERT trigger in
+  // supabase/schema.sql recomputes it from real menu/addon prices of this
+  // cafe. We send 0 only to satisfy the column default shape.
+  void total;
   return {
     cafe_id: cafeId,
     table_number: tableNumber,
     type,
-    total: Math.min(100_000_000, Math.max(0, Math.round(Number(total) || 0))),
+    total: 0,
     items: cleanItems,
     status: "new",
   };
@@ -222,7 +261,7 @@ export function createDataLayer(config, { fetchImpl, storage } = {}) {
   } catch {
     session = null;
   }
-  if (session && session.expires_at && session.expires_at * 1000 < Date.now()) session = null;
+  if (session && session.expires_at && session.expires_at * 1000 < Date.now() && !session.refresh_token) session = null;
 
   const persistSession = () => {
     if (!store) return;
@@ -230,7 +269,29 @@ export function createDataLayer(config, { fetchImpl, storage } = {}) {
     else store.removeItem(SESSION_KEY);
   };
 
-  async function request(path, { method = "GET", body, token, prefer } = {}) {
+  let refreshing = null;
+  /** Exchange refresh_token for a fresh session; clears session on failure. */
+  async function refreshSession() {
+    if (!session?.refresh_token) return false;
+    if (!refreshing) {
+      refreshing = (async () => {
+        try {
+          const data = await rawRequest("/auth/v1/token?grant_type=refresh_token", {
+            method: "POST", body: { refresh_token: session.refresh_token }, token: anonKey,
+          });
+          adoptSession(data);
+          return Boolean(session?.access_token);
+        } catch {
+          session = null;
+          persistSession();
+          return false;
+        } finally { refreshing = null; }
+      })();
+    }
+    return refreshing;
+  }
+
+  async function rawRequest(path, { method = "GET", body, token, prefer } = {}) {
     const headers = {
       apikey: anonKey,
       Authorization: `Bearer ${token || anonKey}`,
@@ -260,6 +321,27 @@ export function createDataLayer(config, { fetchImpl, storage } = {}) {
     return data;
   }
 
+  /**
+   * Authenticated requests: proactively refresh a session expiring within
+   * 60s, and on a 401 refresh once and retry the original request once.
+   * Public (anon) and auth-endpoint calls never trigger refresh.
+   */
+  async function request(path, opts = {}) {
+    const isAuthCall = path.startsWith("/auth/");
+    const usesSession = Boolean(session?.access_token) && (!opts.token || opts.token === session.access_token);
+    if (!isAuthCall && usesSession && session.expires_at && session.expires_at * 1000 < Date.now() + 60_000) {
+      await refreshSession();
+    }
+    try {
+      return await rawRequest(path, opts);
+    } catch (err) {
+      if (!isAuthCall && usesSession && err.status === 401 && await refreshSession()) {
+        return rawRequest(path, { ...opts, token: session.access_token });
+      }
+      throw err;
+    }
+  }
+
   const authToken = () => session?.access_token;
   const rest = (path, opts = {}) => request(`/rest/v1${path}`, { token: authToken(), ...opts });
   // Public reads always use the anon key, even if a manager is logged in,
@@ -283,6 +365,7 @@ export function createDataLayer(config, { fetchImpl, storage } = {}) {
     mode,
     isReal: mode === "real",
     getSession: () => session,
+    refreshSession,
     canAccessAdmin: () => canAccessAdmin(mode, session),
 
     async signUp(email, password) {
@@ -331,7 +414,7 @@ export function createDataLayer(config, { fetchImpl, storage } = {}) {
       const rows = await rest(`/cafes?id=eq.${encodeURIComponent(cafe.id)}`, {
         method: "PATCH",
         prefer: "return=representation",
-        body: cafeToRow(cafe),
+        body: cafeToRow(cafe, { forPatch: true }),
       });
       return mapCafeRow(rows[0]);
     },
@@ -369,11 +452,32 @@ export function createDataLayer(config, { fetchImpl, storage } = {}) {
     async saveItem(item, cafeId) {
       const cat = item.category ? await this.ensureCategory(cafeId, item.category) : null;
       const row = itemToRow(item, cafeId, cat?.id || null);
-      const isUuid = /^[0-9a-f-]{36}$/i.test(item.id || "");
-      const rows = isUuid
+      const rows = isUuid(item.id)
         ? await rest(`/menu_items?id=eq.${encodeURIComponent(item.id)}`, { method: "PATCH", prefer: "return=representation", body: row })
         : await rest("/menu_items", { method: "POST", prefer: "return=representation", body: row });
       return mapItemRow(rows[0], item.category);
+    },
+
+    async listAddons(cafeId) {
+      const [cats, rows] = await Promise.all([
+        this.listCategories(cafeId),
+        rest(`/addons?cafe_id=eq.${encodeURIComponent(cafeId)}&select=${PUBLIC_ADDON_COLUMNS}&order=sort_order.asc,created_at.asc`),
+      ]);
+      const catName = new Map(cats.map((c) => [c.id, c.name]));
+      return rows.map((r) => mapAddonRow(r, catName.get(r.category_id) || null));
+    },
+
+    async saveAddon(addon, cafeId) {
+      const cat = addon.category ? await this.ensureCategory(cafeId, addon.category) : null;
+      const row = addonToRow(addon, cafeId, cat?.id || null);
+      const rows = isUuid(addon.id)
+        ? await rest(`/addons?id=eq.${encodeURIComponent(addon.id)}`, { method: "PATCH", prefer: "return=representation", body: row })
+        : await rest("/addons", { method: "POST", prefer: "return=representation", body: row });
+      return mapAddonRow(rows[0], addon.category || null);
+    },
+
+    async deleteAddon(id) {
+      await rest(`/addons?id=eq.${encodeURIComponent(id)}`, { method: "DELETE" });
     },
 
     async deleteItem(id) {
@@ -403,15 +507,17 @@ export function createDataLayer(config, { fetchImpl, storage } = {}) {
       );
       if (!cafes?.length) return null;
       const cafe = mapCafeRow(cafes[0]);
-      const [cats, rows] = await Promise.all([
+      const [cats, rows, addonRows] = await Promise.all([
         publicRest(`/categories?cafe_id=eq.${encodeURIComponent(cafe.id)}&select=id,name,sort_order&order=sort_order.asc,created_at.asc`),
         publicRest(`/menu_items?cafe_id=eq.${encodeURIComponent(cafe.id)}&select=${PUBLIC_ITEM_COLUMNS}&order=sort_order.asc,created_at.asc`),
+        publicRest(`/addons?cafe_id=eq.${encodeURIComponent(cafe.id)}&select=${PUBLIC_ADDON_COLUMNS}&order=sort_order.asc,created_at.asc`),
       ]);
       const catName = new Map(cats.map((c) => [c.id, c.name]));
       return {
         cafe,
         categories: cats.map((c) => c.name),
         items: rows.map((r) => mapItemRow(r, catName.get(r.category_id) || "")),
+        addons: addonRows.map((r) => mapAddonRow(r, catName.get(r.category_id) || null)),
       };
     },
 
