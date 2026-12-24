@@ -44,6 +44,7 @@ create table if not exists public.cafes (
   close_time text not null default '23:30' check (close_time ~ '^[0-9]{2}:[0-9]{2}$'),
   service_rate numeric(5,4) not null default 0.10 check (service_rate >= 0 and service_rate <= 1),
   tax_rate numeric(5,4) not null default 0.10 check (tax_rate >= 0 and tax_rate <= 1),
+  tax_on_service boolean not null default true,
   order_note text not null default '' check (char_length(order_note) <= 300),
   is_published boolean not null default false,
   created_at timestamptz not null default now(),
@@ -123,6 +124,30 @@ create index if not exists menu_items_cafe_idx on public.menu_items (cafe_id, so
 create index if not exists table_requests_cafe_idx on public.table_requests (cafe_id, created_at desc);
 create index if not exists table_requests_rate_idx on public.table_requests (cafe_id, table_number, created_at desc);
 create index if not exists addons_cafe_idx on public.addons (cafe_id, sort_order);
+
+-- v0.5 migrations for existing databases (idempotent).
+alter table public.cafes add column if not exists tax_on_service boolean not null default true;
+alter table public.table_requests add column if not exists table_code text
+  check (table_code is null or char_length(table_code) between 1 and 64);
+create index if not exists table_requests_rate_code_idx
+  on public.table_requests (cafe_id, table_code, created_at desc);
+
+-- menu_addons: cafe-scoped addons optionally limited to categories.
+create table if not exists public.menu_addons (
+  id uuid primary key default gen_random_uuid(),
+  cafe_id uuid not null references public.cafes (id) on delete cascade,
+  name text not null check (char_length(trim(name)) between 1 and 80),
+  price bigint not null default 0 check (price >= 0 and price <= 100000000),
+  available boolean not null default true,
+  category_ids uuid[] not null default '{}' check (cardinality(category_ids) <= 50),
+  sort_order int not null default 0,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+create index if not exists menu_addons_cafe_idx on public.menu_addons (cafe_id, sort_order);
+alter table public.menu_addons enable row level security;
+alter table public.menu_addons force row level security;
+
 
 -- Migration for databases created by an older schema.sql: add the composite
 -- (category_id, cafe_id) foreign key if it is not there yet.
@@ -451,7 +476,7 @@ grant select, insert, update, delete on public.addons to authenticated;
 
 -- anon: create requests only, cannot read them back. `total` is NOT granted:
 -- the BEFORE INSERT trigger below computes it from real prices.
-grant insert (cafe_id, table_number, type, items, status)
+grant insert (cafe_id, table_number, table_code, type, items, status)
   on public.table_requests to anon;
 grant select, insert, update, delete on public.table_requests to authenticated;
 
@@ -473,17 +498,29 @@ declare
   addon_price bigint;
   computed bigint := 0;
   recent int;
+  cafe_row public.cafes%rowtype;
 begin
-  perform pg_advisory_xact_lock(hashtext(new.cafe_id::text || ':' || new.table_number::text));
+  select * into cafe_row from public.cafes where id = new.cafe_id;
+  if cafe_row.id is null or cafe_row.is_published is not true then
+    raise exception 'cafe not published' using errcode = 'P0001';
+  end if;
+  new.table_code := coalesce(nullif(trim(new.table_code), ''), 'table-' || new.table_number::text);
+  perform pg_advisory_xact_lock(hashtext(new.cafe_id::text || ':' || new.table_code));
 
+  -- Rate limit: same table within 30s, or more than 5 in 5 minutes.
   select count(*) into recent
   from public.table_requests
-  where cafe_id = new.cafe_id
-    and table_number = new.table_number
-    and created_at > now() - interval '1 minute';
+  where cafe_id = new.cafe_id and table_code = new.table_code
+    and created_at > now() - interval '30 seconds';
+  if recent >= 1 then
+    raise exception 'RATE_LIMITED' using errcode = 'P0001';
+  end if;
+  select count(*) into recent
+  from public.table_requests
+  where cafe_id = new.cafe_id and table_code = new.table_code
+    and created_at > now() - interval '5 minutes';
   if recent >= 5 then
-    raise exception 'rate limit: too many requests for this table, wait a minute'
-      using errcode = 'P0001';
+    raise exception 'RATE_LIMITED' using errcode = 'P0001';
   end if;
 
   if jsonb_typeof(new.items) <> 'array' or jsonb_array_length(new.items) > 50 then
@@ -497,7 +534,7 @@ begin
        or (line ->> 'id') !~ '^[0-9a-fA-F-]{36}$'
        or jsonb_typeof(line -> 'qty') <> 'number'
        or (line ->> 'qty')::numeric <> floor((line ->> 'qty')::numeric)
-       or (line ->> 'qty')::int not between 1 and 99 then
+       or (line ->> 'qty')::int not between 1 and 50 then
       raise exception 'invalid order line';
     end if;
     if line ? 'addons' and (jsonb_typeof(line -> 'addons') <> 'array'
@@ -519,9 +556,13 @@ begin
          or (addon ->> 'id') !~ '^[0-9a-fA-F-]{36}$' then
         raise exception 'invalid addon';
       end if;
-      select price into addon_price
-      from public.addons
-      where id = (addon ->> 'id')::uuid and cafe_id = new.cafe_id and is_available = true;
+      select price into addon_price from (
+        select price from public.addons
+        where id = (addon ->> 'id')::uuid and cafe_id = new.cafe_id and is_available = true
+        union all
+        select price from public.menu_addons
+        where id = (addon ->> 'id')::uuid and cafe_id = new.cafe_id and available = true
+      ) a limit 1;
       if addon_price is null then
         raise exception 'addon not available in this cafe';
       end if;
@@ -529,6 +570,12 @@ begin
     end loop;
   end loop;
 
+  -- Server-side total: items + addons + cafe service/tax rates.
+  computed := computed
+    + round(computed * cafe_row.service_rate)
+    + round((case when cafe_row.tax_on_service
+                  then computed + round(computed * cafe_row.service_rate)
+                  else computed end) * cafe_row.tax_rate);
   if computed > 100000000 then
     raise exception 'order total too large';
   end if;
@@ -544,6 +591,20 @@ drop trigger if exists table_requests_prepare on public.table_requests;
 create trigger table_requests_prepare
   before insert on public.table_requests
   for each row execute function public.tapino_prepare_table_request();
+
+drop policy if exists "menu_addons: public read published cafe" on public.menu_addons;
+create policy "menu_addons: public read published cafe" on public.menu_addons
+  for select to anon, authenticated
+  using (available = true and public.tapino_cafe_is_published(cafe_id));
+drop policy if exists "menu_addons: owner all" on public.menu_addons;
+create policy "menu_addons: owner all" on public.menu_addons
+  for all to authenticated
+  using (public.tapino_owns_cafe(cafe_id))
+  with check (public.tapino_owns_cafe(cafe_id));
+revoke all on public.menu_addons from anon, authenticated;
+grant select (id, cafe_id, name, price, available, category_ids, sort_order, created_at, updated_at)
+  on public.menu_addons to anon;
+grant select, insert, update, delete on public.menu_addons to authenticated;
 
 -- Done. Next: put Project URL + anon public key into js/config.js
 -- (see docs/supabase-setup.md). Never use the service_role key in the app.
