@@ -160,6 +160,36 @@ export const PUBLIC_ITEM_COLUMNS =
   "id,cafe_id,category_id,name,description,price,popularity,is_available,tags,ingredients,allergens,prep_minutes,kcal,hue,icon,sort_order";
 export const OWNER_ITEM_COLUMNS = `${PUBLIC_ITEM_COLUMNS},cost`;
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export const isUuid = (v) => UUID_RE.test(String(v ?? ""));
+
+/**
+ * Validate/sanitize a customer table request before it leaves the browser.
+ * The database repeats these checks (constraints + RLS); this layer only
+ * fails fast with a friendly message and strips anything unexpected.
+ */
+export function sanitizeTableRequest({ cafeId, table, type, total = 0, items = [] } = {}) {
+  if (!isUuid(cafeId)) throw new Error("شناسه کافه معتبر نیست");
+  if (!["waiter", "bill", "order"].includes(type)) throw new Error("نوع درخواست معتبر نیست");
+  const tableNumber = Math.floor(Number(table));
+  if (!Number.isFinite(tableNumber) || tableNumber < 1 || tableNumber > 999) {
+    throw new Error("شماره میز معتبر نیست");
+  }
+  const cleanItems = (Array.isArray(items) ? items : []).slice(0, 50).map((l) => ({
+    id: String(l?.id ?? "").slice(0, 64),
+    qty: Math.min(99, Math.max(1, Math.floor(Number(l?.qty)) || 1)),
+    addons: (Array.isArray(l?.addons) ? l.addons : []).slice(0, 10).map((a) => String(a).slice(0, 64)),
+  })).filter((l) => /^[A-Za-z0-9_-]+$/.test(l.id));
+  return {
+    cafe_id: cafeId,
+    table_number: tableNumber,
+    type,
+    total: Math.min(100_000_000, Math.max(0, Math.round(Number(total) || 0))),
+    items: cleanItems,
+    status: "new",
+  };
+}
+
 export function friendlyAuthError(message = "") {
   const m = String(message).toLowerCase();
   if (m.includes("invalid login credentials")) return "ایمیل یا رمز عبور اشتباه است.";
@@ -286,6 +316,9 @@ export function createDataLayer(config, { fetchImpl, storage } = {}) {
     },
 
     async createCafe({ name, slug }) {
+      name = String(name ?? "").trim().slice(0, 80);
+      if (!name) throw new Error("نام کافه لازم است");
+      if (!isValidSlug(normalizeSlug(slug))) throw new Error("شناسه لینک معتبر نیست");
       const rows = await rest("/cafes", {
         method: "POST",
         prefer: "return=representation",
@@ -295,7 +328,7 @@ export function createDataLayer(config, { fetchImpl, storage } = {}) {
     },
 
     async saveCafe(cafe) {
-      const rows = await rest(`/cafes?id=eq.${cafe.id}`, {
+      const rows = await rest(`/cafes?id=eq.${encodeURIComponent(cafe.id)}`, {
         method: "PATCH",
         prefer: "return=representation",
         body: cafeToRow(cafe),
@@ -304,12 +337,12 @@ export function createDataLayer(config, { fetchImpl, storage } = {}) {
     },
 
     async listCategories(cafeId) {
-      return rest(`/categories?cafe_id=eq.${cafeId}&select=id,name,sort_order&order=sort_order.asc,created_at.asc`);
+      return rest(`/categories?cafe_id=eq.${encodeURIComponent(cafeId)}&select=id,name,sort_order&order=sort_order.asc,created_at.asc`);
     },
 
     async ensureCategory(cafeId, name, sortOrder = 0) {
       const existing = await rest(
-        `/categories?cafe_id=eq.${cafeId}&name=eq.${encodeURIComponent(name)}&select=id,name,sort_order&limit=1`,
+        `/categories?cafe_id=eq.${encodeURIComponent(cafeId)}&name=eq.${encodeURIComponent(name)}&select=id,name,sort_order&limit=1`,
       );
       if (existing?.length) return existing[0];
       const rows = await rest("/categories", {
@@ -324,7 +357,7 @@ export function createDataLayer(config, { fetchImpl, storage } = {}) {
     async listMyItems(cafeId) {
       const [cats, rows] = await Promise.all([
         this.listCategories(cafeId),
-        rest(`/menu_items?cafe_id=eq.${cafeId}&select=${OWNER_ITEM_COLUMNS}&order=sort_order.asc,created_at.asc`),
+        rest(`/menu_items?cafe_id=eq.${encodeURIComponent(cafeId)}&select=${OWNER_ITEM_COLUMNS}&order=sort_order.asc,created_at.asc`),
       ]);
       const catName = new Map(cats.map((c) => [c.id, c.name]));
       return {
@@ -338,18 +371,18 @@ export function createDataLayer(config, { fetchImpl, storage } = {}) {
       const row = itemToRow(item, cafeId, cat?.id || null);
       const isUuid = /^[0-9a-f-]{36}$/i.test(item.id || "");
       const rows = isUuid
-        ? await rest(`/menu_items?id=eq.${item.id}`, { method: "PATCH", prefer: "return=representation", body: row })
+        ? await rest(`/menu_items?id=eq.${encodeURIComponent(item.id)}`, { method: "PATCH", prefer: "return=representation", body: row })
         : await rest("/menu_items", { method: "POST", prefer: "return=representation", body: row });
       return mapItemRow(rows[0], item.category);
     },
 
     async deleteItem(id) {
-      await rest(`/menu_items?id=eq.${id}`, { method: "DELETE" });
+      await rest(`/menu_items?id=eq.${encodeURIComponent(id)}`, { method: "DELETE" });
     },
 
     async listMyRequests(cafeId) {
       const rows = await rest(
-        `/table_requests?cafe_id=eq.${cafeId}&select=id,table_number,type,total,items,status,created_at&order=created_at.desc&limit=50`,
+        `/table_requests?cafe_id=eq.${encodeURIComponent(cafeId)}&select=id,table_number,type,total,items,status,created_at&order=created_at.desc&limit=50`,
       );
       return rows.map((r) => ({
         id: r.id, table: r.table_number, type: r.type, total: Number(r.total) || 0,
@@ -358,7 +391,7 @@ export function createDataLayer(config, { fetchImpl, storage } = {}) {
     },
 
     async markRequestDone(id) {
-      await rest(`/table_requests?id=eq.${id}`, {
+      await rest(`/table_requests?id=eq.${encodeURIComponent(id)}`, {
         method: "PATCH", prefer: "return=minimal", body: { status: "done" },
       });
     },
@@ -371,8 +404,8 @@ export function createDataLayer(config, { fetchImpl, storage } = {}) {
       if (!cafes?.length) return null;
       const cafe = mapCafeRow(cafes[0]);
       const [cats, rows] = await Promise.all([
-        publicRest(`/categories?cafe_id=eq.${cafe.id}&select=id,name,sort_order&order=sort_order.asc,created_at.asc`),
-        publicRest(`/menu_items?cafe_id=eq.${cafe.id}&select=${PUBLIC_ITEM_COLUMNS}&order=sort_order.asc,created_at.asc`),
+        publicRest(`/categories?cafe_id=eq.${encodeURIComponent(cafe.id)}&select=id,name,sort_order&order=sort_order.asc,created_at.asc`),
+        publicRest(`/menu_items?cafe_id=eq.${encodeURIComponent(cafe.id)}&select=${PUBLIC_ITEM_COLUMNS}&order=sort_order.asc,created_at.asc`),
       ]);
       const catName = new Map(cats.map((c) => [c.id, c.name]));
       return {
@@ -383,11 +416,11 @@ export function createDataLayer(config, { fetchImpl, storage } = {}) {
     },
 
     /** Customer creates a waiter/bill/order request (insert-only for anon). */
-    async createTableRequest({ cafeId, table, type, total = 0, items = [] }) {
+    async createTableRequest(request) {
       await publicRest("/table_requests", {
         method: "POST",
         prefer: "return=minimal",
-        body: { cafe_id: cafeId, table_number: table, type, total, items, status: "new" },
+        body: sanitizeTableRequest(request),
       });
     },
   };
