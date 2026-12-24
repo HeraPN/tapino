@@ -69,12 +69,22 @@ async function persistItem(item) {
 }
 
 let toastTimer;
-function toast(msg) {
+function toast(msg, undoFn = null) {
   const el = $("#toast");
-  el.textContent = msg;
+  el.textContent = "";
+  const span = document.createElement("span");
+  span.textContent = msg;
+  el.appendChild(span);
+  if (undoFn) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.textContent = "بازگردانی / Undo";
+    btn.onclick = () => { el.classList.remove("show"); undoFn(); };
+    el.appendChild(btn);
+  }
   el.classList.add("show");
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => el.classList.remove("show"), 3200);
+  toastTimer = setTimeout(() => el.classList.remove("show"), undoFn ? 8000 : 3200);
 }
 
 /* Accessible confirm modal for destructive admin actions. Returns a Promise<boolean>. */
@@ -424,7 +434,11 @@ function openCart() {
     state.cart = state.cart.filter((l) => l.key !== b.dataset.remove); save();
     renderItems(); renderCartBar(); openCart();
   });
-  const request = async (type, msg) => {
+  const cooldownUntil = {};
+  const request = async (type, msg, btn = null) => {
+    if (Date.now() < (cooldownUntil[type] || 0)) { toast("درخواست شما به‌تازگی ثبت شده، لطفاً چند لحظه صبر کنید."); return; }
+    cooldownUntil[type] = Date.now() + 15000;
+    if (btn) { btn.disabled = true; setTimeout(() => { btn.disabled = false; }, 15000); }
     if (IS_REAL && publicCafeId) {
       try {
         await db.createTableRequest({
@@ -438,8 +452,8 @@ function openCart() {
     state.requests.unshift({ type, table: state.table, at: new Date().toISOString(), total: t.total });
     save(); toast(msg);
   };
-  $("#call-waiter", panel).onclick = () => request("waiter", "گارسون صدا زده شد؛ چند لحظه صبر کن");
-  $("#call-bill", panel).onclick = () => request("bill", "درخواست صورت‌حساب ثبت شد");
+  $("#call-waiter", panel).onclick = (e) => request("waiter", "گارسون صدا زده شد؛ چند لحظه صبر کن", e.currentTarget);
+  $("#call-bill", panel).onclick = (e) => request("bill", "درخواست صورت‌حساب ثبت شد", e.currentTarget);
   $("#submit-order", panel).onclick = () => {
     request("order", "درخواست سفارش ثبت شد؛ گارسون برای تأیید می‌آید");
     state.cart = []; save(); renderItems(); renderCartBar();
@@ -451,7 +465,11 @@ function openCart() {
 
 function bindMenu() {
   renderItems(); renderCartBar();
-  $("#search").oninput = (e) => { menuUI.query = e.target.value; renderItems(); };
+  let searchTimer;
+  $("#search").oninput = (e) => {
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(() => { menuUI.query = e.target.value; renderItems(); }, 180);
+  };
   $("#sort").onchange = (e) => { menuUI.sort = e.target.value; renderItems(); };
   $("#only-av").onchange = (e) => { menuUI.onlyAvailable = e.target.checked; renderItems(); };
   $$("#cat-chips .chip").forEach((c) => c.onclick = () => { menuUI.category = c.dataset.cat; $$("#cat-chips .chip").forEach((x) => x.classList.toggle("active", x === c)); renderItems(); });
@@ -467,7 +485,12 @@ function bindMenu() {
     catch { /* user cancelled */ }
   };
   $("#large-btn").onclick = () => document.documentElement.classList.toggle("large-text");
-  $("#theme-btn").onclick = () => document.documentElement.classList.toggle("light");
+  $("#theme-btn").onclick = () => {
+    const root = document.documentElement;
+    const light = root.dataset.theme !== "light";
+    root.dataset.theme = light ? "light" : "dark";
+    root.classList.toggle("light", light);
+  };
   $("#cart-drawer").onclick = (e) => { if (e.target.id === "cart-drawer") e.target.classList.remove("open"); };
   $("#item-modal").onclick = (e) => { if (e.target.id === "item-modal") e.target.classList.remove("open"); };
 }
@@ -570,6 +593,14 @@ function adminView() {
 }
 
 function bindAdmin() {
+  $$("[data-edit]").forEach((input) => input.oninput = () => {
+    const item = state.items.find((i) => i.id === input.dataset.id);
+    if (!item) return;
+    const price = input.dataset.edit === "price" ? Number(input.value) : item.price;
+    const cost = input.dataset.edit === "cost" ? Number(input.value) : item.cost;
+    input.title = cost > price ? "هشدار: حاشیه سود منفی" : "";
+    input.style.borderColor = cost > price ? "var(--status-warning)" : "";
+  });
   $$("[data-edit]").forEach((input) => input.onchange = async () => {
     const item = state.items.find((i) => i.id === input.dataset.id);
     const field = input.dataset.edit;
@@ -589,10 +620,17 @@ function bindAdmin() {
     if (!await confirmAction({ title: "حذف آیتم از منو؟", body: `«${item?.name || "این آیتم"}» برای همیشه از منو حذف می‌شود.`, confirmLabel: "حذف کن" })) return;
     try { if (IS_REAL) await db.deleteItem(b.dataset.del); }
     catch (err) { toast(err.message); return; }
+    const snapshot = structuredClone(state.items);
     state.items = state.items.filter((i) => i.id !== b.dataset.del); save(); route();
+    toast("آیتم حذف شد", async () => {
+      state.items = snapshot; save();
+      if (IS_REAL && item) { try { await persistItem({ ...item, id: "new" }); } catch { /* toast below */ } }
+      route();
+    });
   });
   $("#bulk-apply").onclick = async () => {
     if (!await confirmAction({ title: "قیمت همه آیتم‌ها عوض شود؟", body: "تغییر گروهی قیمت روی منوی مشتری اعمال می‌شود و برگشت خودکار ندارد؛ قبلش خروجی JSON بگیر.", confirmLabel: "اعمال کن" })) return;
+    const bulkSnapshot = structuredClone(state.items);
     state.items = bulkPriceChange(state.items, {
       mode: $("#bulk-mode").value,
       value: Number($("#bulk-value").value) || 0,
@@ -602,7 +640,12 @@ function bindAdmin() {
     save();
     try { if (IS_REAL) { for (const item of state.items) await persistItem(item); } }
     catch (err) { toast(err.message); return; }
-    toast("قیمت‌ها به‌روز شدند"); route();
+    toast("قیمت‌ها به‌روز شدند", async () => {
+      state.items = bulkSnapshot; save();
+      if (IS_REAL) { for (const item of state.items) { try { await persistItem(item); } catch { break; } } }
+      route();
+    });
+    route();
   };
   $("#add-form").onsubmit = async (e) => {
     e.preventDefault();
