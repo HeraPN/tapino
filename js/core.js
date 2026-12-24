@@ -25,7 +25,11 @@ export function bulkPriceChange(items, { mode = "percent", value = 0, roundStep 
  *            to the amount actually charged, service included)
  *          | "subtotal" (tax only on items, service untaxed)
  */
-export function cartTotals(cart, items, { serviceRate = 0.1, taxRate = 0.1, taxBase = "subtotal+service" } = {}) {
+export function cartTotals(cart, items, { serviceRate = 0.1, taxRate = 0.1, taxBase = null, taxOnService = true } = {}) {
+  // taxOnService is the explicit cafe-level flag (default true, documented):
+  // true  -> tax on subtotal + service; false -> tax only on subtotal.
+  // Legacy taxBase string still accepted and wins when provided.
+  if (!taxBase) taxBase = taxOnService ? "subtotal+service" : "subtotal";
   const byId = new Map(items.map((i) => [i.id, i]));
   let subtotal = 0;
   let count = 0;
@@ -38,7 +42,7 @@ export function cartTotals(cart, items, { serviceRate = 0.1, taxRate = 0.1, taxB
   }
   const service = Math.round(subtotal * serviceRate);
   const tax = Math.round((taxBase === "subtotal" ? subtotal : subtotal + service) * taxRate);
-  return { subtotal, service, tax, taxBase, total: subtotal + service + tax, count };
+  return { subtotal, service, tax, taxBase, taxOnService: taxBase !== "subtotal", total: subtotal + service + tax, count };
 }
 
 /**
@@ -52,7 +56,8 @@ export function splitBill(total, people) {
   const amount = Math.max(0, Number(total) || 0);
   const perPerson = Math.ceil(amount / n / 1000) * 1000;
   const totalCollected = perPerson * n;
-  return { perPerson, people: n, totalCollected, difference: totalCollected - amount };
+  const roundingSurplus = totalCollected - amount;
+  return { perPerson, exactPerPerson: amount / n, people: n, totalCollected, roundingSurplus, difference: roundingSurplus };
 }
 
 /**
@@ -65,11 +70,11 @@ export function normalize(s) {
     .replace(/ي/g, "ی")
     .replace(/ك/g, "ک")
     .replace(/ة/g, "ه")
-    .replace(/[أإ]/g, "ا")
+    .replace(/[أإآ]/g, "ا")
     .replace(/ؤ/g, "و")
     .replace(/[۰-۹]/g, (d) => String("۰۱۲۳۴۵۶۷۸۹".indexOf(d)))
     .replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d)))
-    .replace(/\s+/g, " ")
+    .replace(/\s+/g, "")
     .trim()
     .toLowerCase();
 }
@@ -124,12 +129,13 @@ export const isValidTime = (t) => TIME_RE.test(String(t || ""));
 
 /**
  * Open now? Returns null for missing/invalid HH:MM input.
- * open === close means the cafe is open 24 hours (always true).
+ * open === close is explicit: open 24h only when hours.is24Hours === true,
+ * otherwise treated as closed (never silently always-open).
  * close < open means it closes after midnight.
  */
 export function isOpenNow(hours, now = new Date()) {
   if (!hours || !isValidTime(hours.open) || !isValidTime(hours.close)) return null;
-  if (hours.open === hours.close) return true; // 24-hour cafe
+  if (hours.open === hours.close) return hours.is24Hours === true;
   const toMin = (t) => {
     const [h, m] = t.split(":").map(Number);
     return h * 60 + m;
@@ -146,20 +152,28 @@ export function shortCode(cafeSlug, table) {
   return `${String(cafeSlug || "tapino").toLowerCase().replace(/[^a-z0-9-]/g, "")}-${table}`;
 }
 
-export function validateItem(item) {
+export function validateItemDetailed(item) {
   const errors = [];
+  const warnings = [];
   if (!item.name || !item.name.trim()) errors.push("نام آیتم لازم است.");
   if (!item.category) errors.push("دسته‌بندی لازم است.");
   if (String(item.name || "").length > LIMITS.name) errors.push("نام آیتم خیلی طولانی است.");
   if (String(item.desc || "").length > LIMITS.desc) errors.push("توضیح آیتم خیلی طولانی است.");
-  if (!(Number(item.price) > 0)) errors.push("قیمت باید بیشتر از صفر باشد.");
+  if (!Number.isFinite(Number(item.price))) errors.push("قیمت باید عدد باشد.");
+  else if (!(Number(item.price) > 0)) errors.push("قیمت باید بیشتر از صفر باشد.");
   if (Number(item.price) > LIMITS.price) errors.push("قیمت بیش از حد بزرگ است.");
   if (item.cost != null && !Number.isFinite(Number(item.cost))) errors.push("هزینه مواد باید عدد باشد.");
   else if (item.cost != null && Number(item.cost) < 0) errors.push("هزینه مواد نمی‌تواند منفی باشد.");
   if (Number.isFinite(Number(item.cost)) && Number(item.price) > 0 && Number(item.cost) > Number(item.price)) {
-    errors.push("هشدار: هزینه مواد از قیمت فروش بیشتر است؛ حاشیه سود منفی می‌شود.");
+    warnings.push("هشدار: هزینه مواد از قیمت فروش بیشتر است؛ حاشیه سود منفی می‌شود.");
   }
-  return errors;
+  return { errors, warnings };
+}
+
+/** Back-compat: flat list of errors + warnings (warnings prefixed هشدار:). */
+export function validateItem(item) {
+  const { errors, warnings } = validateItemDetailed(item);
+  return [...errors, ...warnings];
 }
 
 /* ---------- security helpers ---------- */
