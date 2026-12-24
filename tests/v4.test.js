@@ -16,10 +16,10 @@ const read = (f) => readFileSync(join(root, f), "utf8");
 
 test("normalize folds ZWNJ, Arabic letters and Persian/Arabic digits", () => {
   assert.equal(normalize("می‌خواهم"), "میخواهم");
-  assert.equal(normalize("كافه يزد"), "کافه یزد");
+  assert.equal(normalize("كافه يزد"), "کافهیزد");
   assert.equal(normalize("مدرسة"), "مدرسه");
-  assert.equal(normalize("أحمد إبراهيم مؤمن"), "احمد ابراهیم مومن");
-  assert.equal(normalize("میز ۵ و ٣"), "میز 5 و 3");
+  assert.equal(normalize("أحمد إبراهيم مؤمن"), "احمدابراهیممومن");
+  assert.equal(normalize("میز ۵ و ٣"), "میز5و3");
   const items = [{ id: "a", name: "قهوهٔ ترک", category: "قهوه", price: 1, popularity: 1 }];
   assert.equal(filterItems(items, { query: "قهوه ترک" }).length, 1);
 });
@@ -54,7 +54,7 @@ test("cartTotals tax base is explicit and configurable", () => {
   assert.equal(subtotalOnly.total, 120000);
 });
 
-test("isOpenNow validates HH:MM and treats equal open/close as 24h", () => {
+test("isOpenNow validates HH:MM and equal open/close is explicit", () => {
   const at = (h, m = 0) => new Date(2026, 0, 1, h, m);
   assert.equal(isValidTime("08:00"), true);
   assert.equal(isValidTime("8:00"), false);
@@ -62,8 +62,9 @@ test("isOpenNow validates HH:MM and treats equal open/close as 24h", () => {
   assert.equal(isValidTime("12:60"), false);
   assert.equal(isOpenNow({ open: "8am", close: "23:00" }, at(12)), null);
   assert.equal(isOpenNow({ open: "25:00", close: "23:00" }, at(12)), null);
-  assert.equal(isOpenNow({ open: "00:00", close: "00:00" }, at(3)), true);
-  assert.equal(isOpenNow({ open: "09:00", close: "09:00" }, at(23)), true);
+  assert.equal(isOpenNow({ open: "00:00", close: "00:00" }, at(3)), false);
+  assert.equal(isOpenNow({ open: "00:00", close: "00:00", is24Hours: true }, at(3)), true);
+  assert.equal(isOpenNow({ open: "09:00", close: "09:00" }, at(23)), false);
 });
 
 test("splitBill difference is exact", () => {
@@ -148,7 +149,7 @@ test("schema: server-side total, rate limit, composite category FK, addons RLS",
   assert.match(sql, /tapino_prepare_table_request/);
   assert.match(sql, /before insert on public\.table_requests/);
   assert.match(sql, /new\.total := computed/);
-  assert.match(sql, /rate limit: too many requests/);
+  assert.match(sql, /RATE_LIMITED/);
   assert.match(sql, /pg_advisory_xact_lock/);
   assert.match(sql, /foreign key \(category_id, cafe_id\)\s+references public\.categories \(id, cafe_id\)/);
   assert.match(sql, /create table if not exists public\.addons/);
@@ -163,7 +164,7 @@ test("UI: hamburger nav, hero, reduced motion, large-text on html, og png", () =
   const css = read("css/style.css");
   const app = read("js/app.js");
   assert.match(html, /id="nav-toggle"[^>]*aria-expanded="false"[^>]*aria-controls="topnav"/);
-  assert.match(html, /og:image" content="https:\/\/herapn\.github\.io\/tapino\/assets\/tapino-github-banner\.png"/);
+  assert.match(html, /og:image" content="https:\/\/herapn\.github\.io\/tapino\/assets\/tapino-og\.png"/);
   assert.match(css, /@media \(prefers-reduced-motion: reduce\)/);
   assert.match(css, /html\.large-text\{font-size:/);
   assert.ok(!/body\.large-text/.test(css));
@@ -180,7 +181,7 @@ test("UI: hamburger nav, hero, reduced motion, large-text on html, og png", () =
 
 test("tooling: node static server, CI build+bundle check, README tree", () => {
   const pkg = JSON.parse(read("package.json"));
-  assert.equal(pkg.scripts.start, "node scripts/serve.mjs");
+  assert.equal(pkg.scripts.start, "node scripts/dev-server.mjs");
   assert.ok(!JSON.stringify(pkg).includes("python3"));
   assert.ok(!pkg.dependencies && !pkg.devDependencies, "zero npm dependencies");
   const ci = read(".github/workflows/ci.yml");
